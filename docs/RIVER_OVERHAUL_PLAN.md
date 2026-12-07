@@ -65,25 +65,23 @@ Use scheme B: a world-aligned, region-independent source lattice. Each possible
 source is identified by its absolute lattice coordinate and selected using only
 the world seed, terrain height/relief, and fixed deterministic hashes. Routes
 are traced from those source coordinates over a globally aligned coarse grid
-using the same deterministic downhill/filled-height rule, never from a
-region-local edge. A route can therefore be reproduced from any region that
-needs it, independent of chunk load order or neighboring cache state.
+using the same deterministic steepest-descent and minimax spill rules, never
+from a region-local edge. A route can therefore be reproduced from any region
+that needs it, independent of chunk load order or neighboring cache state.
 
-The bounded influence is explicit: source routes are limited to a configured
-maximum number of coarse steps; each region considers every source lattice cell
-within that maximum route distance of its queried area. The accumulation at a
-network point is the sum of the fixed drainage weights of all selected source
-routes that reach it within the route bound. This makes the same point's
-accumulation identical in adjacent-region overlap, without assuming upstream
-catchments stop at a region edge. It is an approximation to an unbounded
-watershed: long-distance catchments beyond the configured route bound are
-omitted. Since the set and weights of contributing sources are exactly the
-same in every region, accumulation-derived width is border-consistent; geometry
-is also emitted from the same absolute route samples. If the eventual bounded
-verification finds any floating-point or quantization discrepancy, the
-implementation must use integer/fixed-point accumulation and canonical
-absolute-coordinate segment samples rather than hiding it with region-local
-width smoothing.
+The route traversal safety bound is 1,024 coarse steps (65,536 blocks of
+cardinal displacement, or at most about 92,682 blocks of diagonal polyline
+length, at the current 64-block resolution). This is separate from the
+accumulation bound. Accumulation includes selected sources within six coarse
+cells (384 blocks) of each queried cell. Every region enumerates the same
+absolute source lattice in that radius, with one extra candidate cell to cover
+the one-cell seam-check band, then sums integer source weights. Long-distance
+catchments beyond 384 blocks are deliberately omitted. This bounded-catchment
+approximation may underestimate large-river width, but does not create a
+region-border width jump: both copies of each seam-band cell use the same
+absolute source candidates, route edges, and weights. The adjacent-region
+checker compares accumulation, direction, source, mouth, lake, and safety-cap
+values in the two coarse columns straddling the shared border.
 
 Terrain and source candidate selection use absolute coordinates and the world
 seed only. Region keys, route starts, stepping/tie-breaking order, and all
@@ -103,6 +101,54 @@ network. A future narrow water-color/spawn hook would be needed to opt into
 river-biome behavior without replacing the underlying biome.
 
 ## Milestone sequence
+
+### Milestone 1.5 (required before carving)
+
+**Implemented:** coarse sampling is 64 blocks, the source lattice is four
+cells apart with deterministic one-in-two thinning, the upstream accumulation
+radius is six cells, and the route safety cap is 1,024 steps. The fixed,
+absolute-coordinate minimax spill window has radius two coarse cells. Routes
+are traced to sea-level mouths or explicit lake terminals; safety-cap hits are
+warned and counted unresolved. The chunk-bucketed segment index and exact
+intersection-plus-margin self-test are implemented. There is no carving or
+block placement.
+
+- Keep the world-aligned source lattice, but separate the bounded upstream
+  source-influence radius from full downstream route traversal.
+- Replace the two-cell sink escape with a deterministic minimax spill search in
+  a fixed absolute-coordinate window around each sink. Search the complete
+  configured window for the lowest spill route to a lower cell; continue
+  routing from that outlet. If no lower outlet exists in the configured
+  search radius, mark an explicit terminal lake. This is a bounded watershed
+  approximation, with the lake classification and spill window defining its
+  scope.
+- The spill window is centered on the absolute sink cell, with fixed traversal
+  and tie-breaking order. It does not depend on region boundaries or chunk
+  load order. All region builds use the same height samples and minimax path.
+  An outlet below the sink within the 128-block search window is followed;
+  otherwise that sink becomes an explicit lake. This does not claim to find
+  outlets beyond the configured search window.
+- Replace the short path cap with a safety cap of 1,024 coarse steps. At the
+  64-block cell spacing, cardinal displacement is at most 65,536 blocks and
+  diagonal polyline length at most about 92,682 blocks. Sea-level mouths and
+  explicit lake terminals are resolved endpoints; hitting the cap is marked,
+  logged as a warning, and counted as unresolved (not a passing endpoint).
+- Extend ASCII maps with lake and safety-cap marks and per-region source,
+  route, confluence, mouth, lake, and unresolved-endpoint counts. Across test
+  seeds, unresolved endpoints must be zero and routes must form connected
+  source-to-mouth/lake trees.
+- Add `RiverSegment` for each coarse centerline edge and a chunk-bucketed
+  `RiverSpatialIndex`; queries filter for exact segment intersection with a
+  configured chunk margin. Add a direct self-test for bucket/query correctness.
+- Measure cold terrain samples and time across at least five distinct regions
+  and two seeds. Estimate WASM-GC cold time as 2-3x the desktop mean. If that
+  projection exceeds 300 ms, reduce coarse/source sampling cost and retain
+  ASCII comparisons to guard routing quality. If region generation exceeds
+  50 ms on desktop, document how it can be pre-warmed or advanced in bounded
+  work units before carving is integrated; region construction must not be
+  performed synchronously on a render tick.
+- Do not place blocks, carve terrain, or change river-column biomes in this
+  milestone.
 
 ### Milestone 1
 
@@ -126,31 +172,246 @@ river-biome behavior without replacing the underlying biome.
 - Exit check: host and WASM-GC builds; deterministic ASCII/debug self-check;
   no route ends at a region edge merely because a neighbor was not generated.
 
-### Milestone 1 measurement and verification
+### Milestone 1 baseline (historical)
 
-- Cold sampling measurement: **99.9 ms for 45 unique height samples** at
-  32-block coarse spacing, region `(0,0)`, seed `123456789`, using the actual
-  overworld biome provider and `OverworldChunkGenerator.func_222529_a(...)` on
-  the desktop JVM. The timer wraps only the terrain-height calls. The region
-  cache was cold; JVM/JIT and platform timing can make repeat runs vary.
-- To keep the sampling cost bounded, source candidates are hash-thinned before
-  terrain/relief queries, heights are sampled lazily and memoized within the
-  padded region, and local depression searches use a two-cell radius. WASM-GC
-  was compile-checked, but a WASM runtime benchmark was unavailable in this
-  environment; the desktop figure is not presented as a WASM measurement. The
-  runtime timing log remains enabled so WASM execution can establish that
-  target's number before increasing the sampling budget.
-- The adjacent-region self-check for `(0,0)` and `(1,0)` reported **0
-  mismatches** across the two-cell seam band for accumulation, flow direction,
-  source markers, and mouth markers, both west-first and east-first. Accumulation
-  is integer source-weight sums, so it has no floating-point boundary drift.
-- Desktop `compileJava` and WASM-GC `compileJava` pass. The full
-  `generateWasmGC` task did not complete: two attempts lost the Gradle daemon;
-  a single-worker retry with a 1.5 GB heap failed with `OutOfMemoryError` in
-  TeaVM generation. The checked-in/generated WASM artifact therefore was not
-  validated as a fresh build.
+- The original single-region baseline measured **99.9 ms for 45 unique height
+  samples** at 32-block spacing, region `(0,0)`, seed `123456789`. It predates
+  the Milestone 1.5 64-block grid and must not be used as the current
+  configuration's performance result.
+- The original adjacent-region check reported zero mismatches; Milestone 1.5
+  extends this check to accumulation, direction, sources, mouths, lakes, and
+  safety-cap markers.
 
-### Milestone 2
+### Milestone 1.5 measurement and verification
+
+- Cold measurements used the actual overworld biome provider and
+  `OverworldChunkGenerator.func_222529_a(...)`, with the region-network cache
+  cold for each build. Fifteen distinct region builds across seeds
+  `123456789`, `987654321`, and `246813579` required **1,053 unique coarse
+  height samples** total: **70.2 samples/region** on average. Height sampling
+  alone averaged **45.72 ms/region**, or **0.652 ms/sample**. Total cold region
+  build averaged **47.70 ms/region**; the measured maximum was **270.0 ms**.
+  Times include desktop JVM warm-up variability and are not WASM runtime
+  measurements.
+- The 2-3x WASM-GC projection of the 47.70 ms mean is **95-143 ms**, below the
+  approximately 300 ms average target. The largest single desktop measurement
+  projects higher, so this is not a bound on every region. A 128-block grid
+  trial reduced the sample count but did not improve average elapsed time and
+  made routes visibly sparser; it was rejected. The retained cost reduction
+  limits source candidates to the six-cell accumulation influence plus the
+  one-cell seam band, rather than enumerating an extra source-spacing margin.
+  Compared with the tested eight-cell influence, the six-cell setting reduced
+  samples from 2,008 to 1,053 and sample-only mean time from 83.77 to 45.72 ms.
+  The seed `987654321` ASCII example retained its two-route, two-confluence
+  connection to one mouth after this reduction.
+- Although the mean cold build is just below 50 ms, some builds were much
+  slower (including a 270 ms outlier). The current generator must not be called
+  from a render callback. It runs synchronously during overworld surface
+  generation, a chunk-generation task, so it can delay chunk availability but
+  not directly stall a render tick. Before carving is enabled, likely regions
+  should be pre-warmed on chunk-generation workers or their preparation split
+  into bounded work units.
+- Across the three tested seeds, unresolved endpoints totaled **0**. All three
+  seeds reported **0 seam mismatches** in both west-first and east-first
+  region-load order. The check compares accumulation, flow direction, source,
+  mouth, lake, and safety-cap values in the two coarse columns straddling the
+  border; candidate enumeration includes the extra cell needed for this band.
+  The chunk spatial-index exact intersection-plus-margin self-check passed.
+- Sample ASCII dumps from three different seeds (flow digits are the eight
+  compass directions; accumulation classes follow each digit):
+
+  ```text
+  seed 123456789, region (0,0): sources=3 routes=3 mouths=2 lakes=1 unresolved=0
+  +----------------+
+  |S1M1    S1L1    |
+  |                |
+  |                |
+  |                |
+  |S1  51  M1      |
+  |4131  31        |
+  |                |
+  |                |
+  +----------------+
+
+  seed 987654321, region (1,-1): sources=0 routes=2 confluences=2 mouths=1 unresolved=0
+  +----------------+
+  |                |
+  |                |
+  |                |
+  |                |
+  |                |
+  |                |
+  |          M2    |
+  |        4122    |
+  +----------------+
+
+  seed 246813579, region (2,2): sources=1 routes=2 mouths=2 unresolved=0
+  +----------------+
+  |      M1S1      |
+  |                |
+  |              M1|
+  |                |
+  |                |
+  |                |
+  |                |
+  |                |
+  +----------------+
+  ```
+
+- Maximum traced route length is **1,024 coarse steps**: at 64 blocks/cell,
+  this bounds cardinal displacement to **65,536 blocks** and an all-diagonal
+  polyline to about **92,682 blocks**. A route hitting this safety cap is
+  warned, marked, and counted as unresolved; tested routes did not hit it.
+- The minimax spill search is deterministic and region-independent, but bounded
+  to a two-cell (128-block) window. A lower outlet found within that window is
+  followed; otherwise the sink is explicitly marked as a lake. This does not
+  prove that no outlet exists farther away. No carving or block placement was
+  introduced.
+- Retried `generateWasmGC` with the exact command:
+
+  ```sh
+  ./gradlew generateWasmGC --no-daemon --max-workers=1 -Dorg.gradle.jvmargs='-Xms256m -Xmx1500m'
+  ```
+
+  Java compilation passed, but TeaVM generation failed after about 8 minutes with
+  `java.lang.OutOfMemoryError: Java heap space` (Gradle reported a 1.4 GiB
+  maximum heap). A machine with more memory is required for a successful
+  WASM-GC generation check; no code workaround was added.
+
+### Stage 0: routing gate and pre-carving measurements
+
+**Gate verified on three seeds** (`123`, `987654321`, and `-2039182322`) over
+16 adjacent 512-block regions per seed (4,194,304 blocks per seed):
+
+- Unresolved endpoints: **0** on all seeds; no route hit the 1,024-step
+  safety cap. Routes terminate at a sea-level mouth or an explicitly marked
+  lake.
+- Seam self-check: **0 mismatches** across all 72 tested neighboring region
+  pairs (horizontal and vertical checks, 24 per seed). Comparisons include
+  accumulation, flow direction, sources, mouths, lakes, and safety-cap marks
+  in the two coarse columns on either side of the border.
+- Chunk-bucketed segment index: exact intersection-plus-margin self-check
+  passed.
+- All three seed dumps were inspected. The widest observed accumulation had
+  1, 2, and 2 source contributions respectively. This is only stream/tributary
+  support under the present width interpretation; no 12-20-block large river
+  is evidenced by the current accumulation classes.
+- Lake terminals per 1,000x1,000 blocks: seed `123` **0.48**, seed `987654321`
+  **0.00**, seed `-2039182322` **0.95**. This is not a high small-lake rate,
+  although the bounded spill search remains an approximation.
+
+The required broader accumulation-radius trial (12 cells / 768 blocks) produced
+the same largest accumulation (two source contributions), route counts, and
+lake counts on these seeds while increasing measured cost, so it was reverted.
+Stage 1 will instead use a continuous, distance-smoothed width curve whose
+anchors map one contributing source to about 3 blocks, two to 12 blocks, and
+four or more to 20 blocks. This deliberately treats the sparse headwater
+contribution count as an under-sampled catchment proxy; the mapping must be
+smoothed along the centreline and still obey the configured class bounds and
+width-gradient limit. The widest existing class before that geometry/width
+mapping is **accumulation class 2**, not a measured physical width.
+
+For cost, 15 isolated region-cache-cold builds (five distinct regions on each
+of three seeds) required **807 coarse height samples** total: **53.8 samples
+per region** and **55.80 ms of height sampling per region** on average. Total
+region-build time averaged **57.98 ms**, with a maximum of **199.30 ms**.
+These runs include JVM warm-up and are not WASM execution measurements. A
+separate realistic adjacent-region run reused the new 32,768-entry
+world-coordinate height LRU: across 48 region builds it required 713 new
+height samples (**14.85 per region**) and averaged **18.08 ms** per build; the
+maximum was **139.20 ms**. The LRU is retained because it substantially reduces
+cost for neighboring region requests without changing any routing values.
+Even with it, a truly cold region can exceed 50 ms and block its chunk-generation
+worker. The region generator is not called from a render callback. Before
+carving is integrated, region preparation must be pre-warmed on chunk workers
+or split into bounded work; the current measured hydrology-added chunk-path
+maximum is 199.30 ms cold and 139.20 ms in the adjacent-region run. These are
+the added region-build times, not full end-to-end chunk-generation timings.
+
+The 2-3x projection of the isolated cold mean is **116-174 ms**, below the
+roughly 300 ms average target, but the cold maximum projects to **399-598 ms**.
+The WASM-GC Java compile passed. The previous full `generateWasmGC` attempt
+still failed from Java heap exhaustion with the recorded 1.5 GiB Gradle heap;
+Java compilation is not being reported as a successful WASM-GC build.
+
+Representative ASCII outputs at the widest observed accumulation in each
+tested seed (digits are flow direction followed by accumulation class):
+
+```text
+seed 123, region (-2,-2): sources=1 routes=1 lakes=1 unresolved=0
++----------------+
+|        S151  L1|
+|            31  |
+|                |
+|                |
+|                |
+|                |
+|                |
+|                |
++----------------+
+
+seed 987654321, region (1,-1): sources=0 routes=2 confluences=2 mouths=1 unresolved=0
++----------------+
+|                |
+|                |
+|                |
+|                |
+|                |
+|                |
+|          M2    |
+|        4122    |
++----------------+
+
+seed -2039182322, region (-1,-2): sources=1 routes=3 confluences=4 lakes=1 unresolved=0
++----------------+
+|                |
+|        L2      |
+|        22      |
+|          120201|
+|        S14121  |
+|                |
+|                |
+|01              |
++----------------+
+```
+
+### Stage 1: smoothed centreline geometry
+
+- Replace coarse edges with deterministic, smoothed centrelines; meander less
+  on steep slopes and more on gentle terrain.
+- Store tangent, continuous width/depth, curvature side, and style placeholder
+  in each segment. Use the Stage 0 width curve and enforce a change of no more
+  than about one block per four blocks of channel length.
+- Recheck horizontal and vertical seams after smoothing, including exact
+  integer accumulation and a small positional tolerance.
+
+### Stage 2: carving, banks, and terrain integration
+
+- Query nearby indexed segments only. Carve smooth channel, banks, floodplain,
+  bends, confluences, and mouths with deterministic existing block materials.
+- Keep water levels monotonically descending, update heightmaps, and preserve
+  chunk-order and border independence. Pre-warm or bound region construction
+  before introducing this stage's carver dependency.
+- Verify chunk-order independence, carved-border heights, water validity,
+  structures/features ordering, and performance before proceeding.
+
+### Stage 3: deterministic styles
+
+- Choose normal, mountain, sandy, tropical, and optional muddy style by
+  underlying biome and slope, with blended transitions. Keep underlying
+  biome assignment for decoration and spawning; use existing blocks only.
+- Add sparse deterministic riverside vegetation and small mountain waterfalls
+  only where the terrain drop supports them.
+
+### Stage 4: toggle, defaults, and acceptance
+
+- Keep `ENABLE_HYDROLOGY`; turn it on for new worlds only if the complete
+  acceptance checks pass. Otherwise retain the current off default and vanilla
+  river behavior.
+- Run the required seam, chunk-order, water, performance, visual, and WASM-GC
+  checks and report measured results and remaining limitations.
+
+### Legacy Milestone 2
 
 - Smooth centreline splines, drainage-dependent continuous width/depth,
   channel and bank carving, floodplain blending, gravel/sand, and asymmetric
@@ -160,14 +421,14 @@ river-biome behavior without replacing the underlying biome.
 - Exit check: focused host/target build plus visual chunk spot checks and
   measured region generation time.
 
-### Milestone 3
+### Legacy Milestone 3
 
 - Style selection for normal, mountain, sandy, tropical, muddy optional extra,
   and mountain waterfalls/steep-drop treatment.
 - Exit check: styles follow biome/slope deterministically and use existing
   blocks only.
 
-### Milestone 4
+### Legacy Milestone 4
 
 - Cheap visual cues, no fluid simulation. Likely hooks are particles or existing
   water-colour/foam-compatible rendering code rather than block mutations.
@@ -194,16 +455,13 @@ river-biome behavior without replacing the underlying biome.
 - Native PNG generation will not be added as a dependency. The Milestone 1
   debug visualiser will initially be text/ASCII; an optional project-native
   output can follow if it remains WASM-safe.
-- This milestone's depression escape is a bounded local minimax search rather
-  than a full-region priority flood. A route ends at a closed sink if no lower
-  exit is found within the configured search window, and each source trace is
-  capped at `MAX_ROUTE_STEPS`; connecting all such sinks to oceans/large lakes
-  and eliminating inland terminal routes remains a known limitation for later
-  hydrology work. Milestone 1 generates and diagnoses networks only; terrain
-  carving and visible replacement of vanilla rivers are intentionally deferred.
-- `RiverNetwork`'s coarse cell arrays provide the Milestone 1 O(1) spatial
-  lookup; chunk-sized centerline-segment buckets are deferred until centerline
-  geometry exists in Milestone 2.
+- Milestone 1 originally used a bounded local minimax search and short trace cap;
+  Milestone 1.5 is specifically intended to replace those known routing gaps.
+  Milestone 1.5 generates and diagnoses networks only; terrain carving and
+  visible replacement of vanilla rivers remain deferred.
+- `RiverNetwork`'s coarse cell arrays provide O(1) flow and accumulation
+  lookups; Milestone 1.5 also creates fixed coarse-edge `RiverSegment`s and
+  buckets them by chunk so the later carver can query local geometry.
 - Milestone 1 keeps the coarse terrain, flow, and accumulation primitive arrays
   inside `RiverRegionGenerator`/`RiverNetwork` instead of adding a separate
   `DrainageGrid` type. The separate abstraction can be introduced if later

@@ -16,10 +16,21 @@ public final class RiverNetwork {
     private final byte[] flowDirection;
     private final boolean[] sources;
     private final boolean[] mouths;
+    private final boolean[] lakes;
+    private final boolean[] safetyCapped;
+    private final int sourceCount;
+    private final int routeCount;
+    private final int confluenceCount;
+    private final int mouthCount;
+    private final int lakeCount;
+    private final int unresolvedEndpointCount;
+    private final RiverSpatialIndex spatialIndex;
 
     RiverNetwork(int regionX, int regionZ, int gridMinX, int gridMinZ, int gridWidth, int gridDepth,
             int coreMinX, int coreMinZ, int coreCells, int[] accumulation, byte[] flowDirection,
-            boolean[] sources, boolean[] mouths) {
+            boolean[] sources, boolean[] mouths, boolean[] lakes, boolean[] safetyCapped,
+            RiverSegment[] segments, int sourceCount, int routeCount, int confluenceCount, int mouthCount,
+            int lakeCount, int unresolvedEndpointCount) {
         this.regionX = regionX;
         this.regionZ = regionZ;
         this.gridMinX = gridMinX;
@@ -33,6 +44,15 @@ public final class RiverNetwork {
         this.flowDirection = flowDirection;
         this.sources = sources;
         this.mouths = mouths;
+        this.lakes = lakes;
+        this.safetyCapped = safetyCapped;
+        this.sourceCount = sourceCount;
+        this.routeCount = routeCount;
+        this.confluenceCount = confluenceCount;
+        this.mouthCount = mouthCount;
+        this.lakeCount = lakeCount;
+        this.unresolvedEndpointCount = unresolvedEndpointCount;
+        this.spatialIndex = new RiverSpatialIndex(segments, RiverConfig.SPATIAL_INDEX_MARGIN_BLOCKS);
     }
 
     public int getRegionX() {
@@ -63,6 +83,44 @@ public final class RiverNetwork {
         return index >= 0 && this.mouths[index];
     }
 
+    public boolean isLakeAtCell(int absoluteCellX, int absoluteCellZ) {
+        int index = this.index(absoluteCellX, absoluteCellZ);
+        return index >= 0 && this.lakes[index];
+    }
+
+    public boolean isSafetyCappedAtCell(int absoluteCellX, int absoluteCellZ) {
+        int index = this.index(absoluteCellX, absoluteCellZ);
+        return index >= 0 && this.safetyCapped[index];
+    }
+
+    public int getSourceCount() {
+        return this.sourceCount;
+    }
+
+    public int getRouteCount() {
+        return this.routeCount;
+    }
+
+    public int getConfluenceCount() {
+        return this.confluenceCount;
+    }
+
+    public int getMouthCount() {
+        return this.mouthCount;
+    }
+
+    public int getLakeCount() {
+        return this.lakeCount;
+    }
+
+    public int getUnresolvedEndpointCount() {
+        return this.unresolvedEndpointCount;
+    }
+
+    public RiverSegment[] getSegmentsForChunk(int chunkX, int chunkZ) {
+        return this.spatialIndex.getSegmentsForChunk(chunkX, chunkZ);
+    }
+
     public int getCoreMinX() {
         return this.coreMinX;
     }
@@ -76,9 +134,15 @@ public final class RiverNetwork {
     }
 
     public String dumpAscii() {
-        StringBuilder output = new StringBuilder((this.coreCells * 2 + 8) * (this.coreCells + 2));
+        StringBuilder output = new StringBuilder((this.coreCells * 2 + 8) * (this.coreCells + 3));
         output.append("region ").append(this.regionX).append(',').append(this.regionZ)
-                .append(" | flow 0-7: W,NW,N,NE,E,SE,S,SW; class 1-9; S: source, M: mouth\n");
+                .append(" | flow 0-7: W,NW,N,NE,E,SE,S,SW; class 1-9; S:source M:mouth L:lake !:cap\n");
+        output.append("summary sources=").append(this.sourceCount)
+                .append(" routes=").append(this.routeCount)
+                .append(" confluences=").append(this.confluenceCount)
+                .append(" mouths=").append(this.mouthCount)
+                .append(" lakes=").append(this.lakeCount)
+                .append(" unresolved=").append(this.unresolvedEndpointCount).append('\n');
         output.append('+');
         for (int x = 0; x < this.coreCells; ++x) {
             output.append("--");
@@ -96,7 +160,11 @@ public final class RiverNetwork {
                     int drainageClass = Math.min(9, Math.max(1,
                             area / RiverConfig.SOURCE_DRAINAGE_WEIGHT));
                     char glyph;
-                    if (this.sources[index]) {
+                    if (this.safetyCapped[index]) {
+                        glyph = '!';
+                    } else if (this.lakes[index]) {
+                        glyph = 'L';
+                    } else if (this.sources[index]) {
                         glyph = 'S';
                     } else if (this.mouths[index]) {
                         glyph = 'M';
@@ -126,5 +194,4 @@ public final class RiverNetwork {
         }
         return z * this.gridWidth + x;
     }
-
 }

@@ -1,7 +1,11 @@
 package net.minecraft.world.gen.river;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 
 import net.minecraft.util.Util;
 import org.apache.logging.log4j.LogManager;
@@ -17,6 +21,7 @@ public final class RiverRegionGenerator {
     private static final int[] ROUTE_Z = {0, -1, -1, -1, 0, 1, 1, 1};
     private static final int BASIN_WIDTH = RiverConfig.BASIN_WINDOW_RADIUS_CELLS * 2 + 1;
     private static final int BASIN_CELLS = BASIN_WIDTH * BASIN_WIDTH;
+    private static final int SEAM_OVERLAP_CELLS = 1;
 
     private final long seed;
     private final TerrainHeightSampler heightSampler;
@@ -25,6 +30,15 @@ public final class RiverRegionGenerator {
     private final int[] basinParents = new int[BASIN_CELLS];
     private final boolean[] basinVisited = new boolean[BASIN_CELLS];
     private final int[] basinPath = new int[BASIN_CELLS];
+    private final Map<Long, Integer> heightCache = new LinkedHashMap<Long, Integer>(
+            RiverConfig.TERRAIN_CACHE_SIZE, 0.75F, true) {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Long, Integer> eldest) {
+            return this.size() > RiverConfig.TERRAIN_CACHE_SIZE;
+        }
+    };
     private long samplingNanos;
     private int samplingCount;
     private final Map<Long, RiverNetwork> cache = new LinkedHashMap<Long, RiverNetwork>(
@@ -44,15 +58,19 @@ public final class RiverRegionGenerator {
     }
 
     public synchronized RiverNetwork getRegion(int regionX, int regionZ) {
-        long key = ((long)regionX << 32) ^ (regionZ & 0xffffffffL);
+        long key = regionKey(regionX, regionZ);
         RiverNetwork network = this.cache.get(key);
         if (network == null) {
             network = this.buildRegion(regionX, regionZ);
             this.cache.put(key, network);
             if (RiverConfig.DEBUG_SELF_CHECK && !this.selfCheckComplete) {
                 RiverNetwork adjacent = this.buildRegion(regionX + 1, regionZ);
-                this.cache.put(((long)(regionX + 1) << 32) ^ (regionZ & 0xffffffffL), adjacent);
+                this.cache.put(regionKey(regionX + 1, regionZ), adjacent);
                 RiverDebug.checkAdjacentRegions(network, adjacent);
+                RiverNetwork verticalAdjacent = this.buildRegion(regionX, regionZ + 1);
+                this.cache.put(regionKey(regionX, regionZ + 1), verticalAdjacent);
+                RiverDebug.checkAdjacentRegions(network, verticalAdjacent);
+                RiverDebug.checkSpatialIndex();
                 this.selfCheckComplete = true;
             }
             if (RiverConfig.DEBUG_DUMP) {
@@ -63,33 +81,36 @@ public final class RiverRegionGenerator {
     }
 
     private RiverNetwork buildRegion(int regionX, int regionZ) {
-        // Absolute source coordinates and the fixed route bound make overlap results region-independent.
+        long buildStarted = Util.nanoTime();
         int cellsPerRegion = RiverConfig.REGION_SIZE_BLOCKS / RiverConfig.COARSE_CELL_SIZE;
         int coreMinX = regionX * cellsPerRegion;
         int coreMinZ = regionZ * cellsPerRegion;
-        int margin = RiverConfig.MAX_ROUTE_STEPS * 2 + RiverConfig.SOURCE_SPACING_CELLS + 2;
+        int sourceReach = RiverConfig.MAX_UPSTREAM_SOURCE_DISTANCE_CELLS;
+        int margin = sourceReach + RiverConfig.BASIN_WINDOW_RADIUS_CELLS + 2;
         int gridMinX = coreMinX - margin;
         int gridMinZ = coreMinZ - margin;
         int gridWidth = cellsPerRegion + margin * 2;
         int gridDepth = cellsPerRegion + margin * 2;
         int size = gridWidth * gridDepth;
         int[] heights = new int[size];
-        java.util.Arrays.fill(heights, Integer.MIN_VALUE);
+        Arrays.fill(heights, Integer.MIN_VALUE);
         int[] accumulation = new int[size];
         byte[] flowDirection = new byte[size];
-        java.util.Arrays.fill(flowDirection, (byte)-1);
+        Arrays.fill(flowDirection, (byte)-1);
         boolean[] sources = new boolean[size];
         boolean[] mouths = new boolean[size];
-        int[] routeIndices = new int[RiverConfig.MAX_ROUTE_STEPS + 1];
+        boolean[] lakes = new boolean[size];
+        boolean[] safetyCapped = new boolean[size];
+        int[] routeIndices = new int[RiverConfig.MAX_ROUTE_SAFETY_STEPS + 1];
         this.samplingNanos = 0L;
         this.samplingCount = 0;
+        int routeCount = 0;
+        int unresolvedEndpoints = 0;
 
-        int candidateMinX = coreMinX - RiverConfig.MAX_ROUTE_STEPS - RiverConfig.SOURCE_SPACING_CELLS;
-        int candidateMaxX = coreMinX + cellsPerRegion - 1 + RiverConfig.MAX_ROUTE_STEPS
-                + RiverConfig.SOURCE_SPACING_CELLS;
-        int candidateMinZ = coreMinZ - RiverConfig.MAX_ROUTE_STEPS - RiverConfig.SOURCE_SPACING_CELLS;
-        int candidateMaxZ = coreMinZ + cellsPerRegion - 1 + RiverConfig.MAX_ROUTE_STEPS
-                + RiverConfig.SOURCE_SPACING_CELLS;
+        int candidateMinX = coreMinX - sourceReach - SEAM_OVERLAP_CELLS;
+        int candidateMaxX = coreMinX + cellsPerRegion - 1 + sourceReach + SEAM_OVERLAP_CELLS;
+        int candidateMinZ = coreMinZ - sourceReach - SEAM_OVERLAP_CELLS;
+        int candidateMaxZ = coreMinZ + cellsPerRegion - 1 + sourceReach + SEAM_OVERLAP_CELLS;
         int firstSourceX = ceilToMultiple(candidateMinX, RiverConfig.SOURCE_SPACING_CELLS);
         int firstSourceZ = ceilToMultiple(candidateMinZ, RiverConfig.SOURCE_SPACING_CELLS);
         int lastSourceX = Math.floorDiv(candidateMaxX, RiverConfig.SOURCE_SPACING_CELLS)
@@ -122,21 +143,33 @@ public final class RiverRegionGenerator {
                 }
 
                 sources[sourceIndex] = true;
+                Set<Long> visited = new HashSet<>();
                 int routeLength = 0;
                 int cellX = sourceX;
                 int cellZ = sourceZ;
                 boolean reachedMouth = false;
-                boolean routeLooped = false;
+                boolean reachedLake = false;
+                boolean safetyCapHit = false;
                 int routeSteps = 0;
-                while (routeSteps <= RiverConfig.MAX_ROUTE_STEPS) {
-                    int index = index(cellX, cellZ, gridMinX, gridMinZ, gridWidth, gridDepth);
-                    if (containsRouteCell(routeIndices, routeLength, index)) {
+
+                while (routeSteps < RiverConfig.MAX_ROUTE_SAFETY_STEPS) {
+                    long currentKey = cellKey(cellX, cellZ);
+                    if (!visited.add(currentKey)) {
+                        int currentIndex = index(cellX, cellZ, gridMinX, gridMinZ, gridWidth, gridDepth);
+                        if (currentIndex >= 0 && withinSourceInfluence(cellX, cellZ, sourceX, sourceZ)) {
+                            lakes[currentIndex] = true;
+                        }
+                        reachedLake = true;
                         break;
                     }
-                    routeIndices[routeLength++] = index;
+                    int currentIndex = index(cellX, cellZ, gridMinX, gridMinZ, gridWidth, gridDepth);
+                    routeIndices[routeLength++] = currentIndex;
                     int currentHeight = this.sampleHeight(cellX, cellZ, heights, gridMinX, gridMinZ, gridWidth,
                             gridDepth);
                     if (currentHeight <= RiverConfig.SEA_LEVEL + 1) {
+                        if (currentIndex >= 0 && withinSourceInfluence(cellX, cellZ, sourceX, sourceZ)) {
+                            mouths[currentIndex] = true;
+                        }
                         reachedMouth = true;
                         break;
                     }
@@ -158,92 +191,171 @@ public final class RiverRegionGenerator {
                             break;
                         }
                     }
-                    if (nextDirection < 0) {
-                        // Route through a locally filled depression to a lower spill point when one is nearby.
-                        int escapeLength = this.findBasinEscape(cellX, cellZ, currentHeight, heights,
-                                gridMinX, gridMinZ, gridWidth, gridDepth);
-                        if (escapeLength < 2) {
-                            break;
+
+                    if (nextDirection >= 0) {
+                        if (currentIndex >= 0 && withinSourceInfluence(cellX, cellZ, sourceX, sourceZ)) {
+                            flowDirection[currentIndex] = (byte)nextDirection;
                         }
-                        for (int pathIndex = 1; pathIndex < escapeLength; ++pathIndex) {
-                            int from = this.basinPath[pathIndex - 1];
-                            int to = this.basinPath[pathIndex];
-                            int fromX = cellX + from % BASIN_WIDTH - RiverConfig.BASIN_WINDOW_RADIUS_CELLS;
-                            int fromZ = cellZ + from / BASIN_WIDTH - RiverConfig.BASIN_WINDOW_RADIUS_CELLS;
-                            int toX = cellX + to % BASIN_WIDTH - RiverConfig.BASIN_WINDOW_RADIUS_CELLS;
-                            int toZ = cellZ + to / BASIN_WIDTH - RiverConfig.BASIN_WINDOW_RADIUS_CELLS;
-                            int toIndex = index(toX, toZ, gridMinX, gridMinZ, gridWidth, gridDepth);
-                            if (containsRouteCell(routeIndices, routeLength, toIndex)) {
-                                routeLooped = true;
-                                break;
-                            }
-                            int pathDirection = directionBetween(toX - fromX, toZ - fromZ);
-                            flowDirection[index(fromX, fromZ, gridMinX, gridMinZ, gridWidth, gridDepth)] =
-                                    (byte)pathDirection;
-                            cellX = toX;
-                            cellZ = toZ;
-                            ++routeSteps;
-                            int pathHeight = this.sampleHeight(cellX, cellZ, heights, gridMinX, gridMinZ,
-                                    gridWidth, gridDepth);
-                            if (pathHeight <= RiverConfig.SEA_LEVEL + 1) {
-                                routeIndices[routeLength++] = toIndex;
-                                mouths[toIndex] = true;
-                                reachedMouth = true;
-                                break;
-                            }
-                            if (pathIndex < escapeLength - 1) {
-                                routeIndices[routeLength++] = toIndex;
-                            }
-                            if (routeSteps >= RiverConfig.MAX_ROUTE_STEPS) {
-                                break;
-                            }
-                        }
-                        if (routeLooped || reachedMouth || routeSteps >= RiverConfig.MAX_ROUTE_STEPS) {
-                            break;
-                        }
+                        cellX += ROUTE_X[nextDirection];
+                        cellZ += ROUTE_Z[nextDirection];
+                        ++routeSteps;
                         continue;
                     }
-                    flowDirection[index] = (byte)nextDirection;
-                    cellX += ROUTE_X[nextDirection];
-                    cellZ += ROUTE_Z[nextDirection];
-                    ++routeSteps;
+
+                    int escapeLength = this.findBasinEscape(cellX, cellZ, currentHeight, heights,
+                            gridMinX, gridMinZ, gridWidth, gridDepth);
+                    if (escapeLength < 2) {
+                        if (currentIndex >= 0 && withinSourceInfluence(cellX, cellZ, sourceX, sourceZ)) {
+                            lakes[currentIndex] = true;
+                        }
+                        reachedLake = true;
+                        break;
+                    }
+
+                    boolean basinLooped = false;
+                    int basinCenterX = cellX;
+                    int basinCenterZ = cellZ;
+                    for (int pathIndex = 1; pathIndex < escapeLength; ++pathIndex) {
+                        if (routeSteps >= RiverConfig.MAX_ROUTE_SAFETY_STEPS) {
+                            break;
+                        }
+                        int from = this.basinPath[pathIndex - 1];
+                        int to = this.basinPath[pathIndex];
+                        int fromX = basinCenterX + from % BASIN_WIDTH - RiverConfig.BASIN_WINDOW_RADIUS_CELLS;
+                        int fromZ = basinCenterZ + from / BASIN_WIDTH - RiverConfig.BASIN_WINDOW_RADIUS_CELLS;
+                        int toX = basinCenterX + to % BASIN_WIDTH - RiverConfig.BASIN_WINDOW_RADIUS_CELLS;
+                        int toZ = basinCenterZ + to / BASIN_WIDTH - RiverConfig.BASIN_WINDOW_RADIUS_CELLS;
+                        int fromIndex = index(fromX, fromZ, gridMinX, gridMinZ, gridWidth, gridDepth);
+                        int direction = directionBetween(toX - fromX, toZ - fromZ);
+                        if (fromIndex >= 0 && withinSourceInfluence(fromX, fromZ, sourceX, sourceZ)) {
+                            flowDirection[fromIndex] = (byte)direction;
+                        }
+                        cellX = toX;
+                        cellZ = toZ;
+                        ++routeSteps;
+                        if (!visited.add(cellKey(cellX, cellZ))) {
+                            int loopIndex = index(cellX, cellZ, gridMinX, gridMinZ, gridWidth, gridDepth);
+                            if (loopIndex >= 0 && withinSourceInfluence(cellX, cellZ, sourceX, sourceZ)) {
+                                lakes[loopIndex] = true;
+                            }
+                            reachedLake = true;
+                            basinLooped = true;
+                            break;
+                        }
+                        int toIndex = index(cellX, cellZ, gridMinX, gridMinZ, gridWidth, gridDepth);
+                        routeIndices[routeLength++] = toIndex;
+                        int pathHeight = this.sampleHeight(cellX, cellZ, heights, gridMinX, gridMinZ, gridWidth,
+                                gridDepth);
+                        if (pathHeight <= RiverConfig.SEA_LEVEL + 1) {
+                            if (toIndex >= 0 && withinSourceInfluence(cellX, cellZ, sourceX, sourceZ)) {
+                                mouths[toIndex] = true;
+                            }
+                            reachedMouth = true;
+                            break;
+                        }
+                    }
+                    if (basinLooped || reachedMouth
+                            || routeSteps >= RiverConfig.MAX_ROUTE_SAFETY_STEPS) {
+                        break;
+                    }
                 }
 
+                if (!reachedMouth && !reachedLake && routeSteps >= RiverConfig.MAX_ROUTE_SAFETY_STEPS) {
+                    int endpointIndex = index(cellX, cellZ, gridMinX, gridMinZ, gridWidth, gridDepth);
+                    if (endpointIndex >= 0 && withinSourceInfluence(cellX, cellZ, sourceX, sourceZ)) {
+                        safetyCapped[endpointIndex] = true;
+                    }
+                    safetyCapHit = true;
+                    if (routeLength == 0 || routeIndices[routeLength - 1] != endpointIndex) {
+                        routeIndices[routeLength++] = endpointIndex;
+                    }
+                    LOGGER.warn("River route safety cap hit: seed {}, source ({},{}), endpoint ({},{}), {} steps",
+                            this.seed, sourceX, sourceZ, cellX, cellZ, routeSteps);
+                }
+
+                boolean routeIntersectsCore = false;
                 for (int i = 0; i < routeLength; ++i) {
-                    accumulation[routeIndices[i]] += RiverConfig.SOURCE_DRAINAGE_WEIGHT;
+                    int routeIndex = routeIndices[i];
+                    if (routeIndex >= 0) {
+                        int routeX = gridMinX + routeIndex % gridWidth;
+                        int routeZ = gridMinZ + routeIndex / gridWidth;
+                        if (withinSourceInfluence(routeX, routeZ, sourceX, sourceZ)) {
+                            accumulation[routeIndex] += RiverConfig.SOURCE_DRAINAGE_WEIGHT;
+                            routeIntersectsCore |= isInsideCore(routeX, routeZ, coreMinX, coreMinZ, cellsPerRegion);
+                        }
+                    }
+                }
+                if (routeIntersectsCore) {
+                    ++routeCount;
+                    if (safetyCapHit) {
+                        ++unresolvedEndpoints;
+                    }
                 }
                 if (reachedMouth && routeLength > 0) {
-                    mouths[routeIndices[routeLength - 1]] = true;
+                    int mouthIndex = routeIndices[routeLength - 1];
+                    int mouthX = gridMinX + mouthIndex % gridWidth;
+                    int mouthZ = gridMinZ + mouthIndex / gridWidth;
+                    if (mouthIndex >= 0 && withinSourceInfluence(mouthX, mouthZ, sourceX, sourceZ)) {
+                        mouths[mouthIndex] = true;
+                    }
                 }
             }
         }
 
+        RiverSegment[] segments = buildSegments(accumulation, flowDirection, gridMinX, gridMinZ, gridWidth);
+        RiverNetwork network = new RiverNetwork(regionX, regionZ, gridMinX, gridMinZ, gridWidth, gridDepth,
+                coreMinX, coreMinZ, cellsPerRegion, accumulation, flowDirection, sources, mouths, lakes,
+                safetyCapped, segments,
+                countRegion(sources, gridMinX, gridMinZ, gridWidth, coreMinX, coreMinZ, cellsPerRegion), routeCount,
+                countConfluences(accumulation, gridMinX, gridMinZ, gridWidth, coreMinX, coreMinZ, cellsPerRegion),
+                countRegion(mouths, gridMinX, gridMinZ, gridWidth, coreMinX, coreMinZ, cellsPerRegion),
+                countRegion(lakes, gridMinX, gridMinZ, gridWidth, coreMinX, coreMinZ, cellsPerRegion),
+                unresolvedEndpoints);
         if (RiverConfig.DEBUG_TIMINGS) {
-            LOGGER.info("River coarse terrain sampling: region ({},{}), {} lazy samples at {}-block spacing "
-                    + "in {} ms (cold build)", regionX, regionZ, this.samplingCount,
-                    RiverConfig.COARSE_CELL_SIZE, this.samplingNanos / 1000000.0D);
+            long buildNanos = Util.nanoTime() - buildStarted;
+            LOGGER.info("River region ({},{}): {} coarse samples in {} ms; total cold build {} ms",
+                    regionX, regionZ, this.samplingCount, this.samplingNanos / 1000000.0D,
+                    buildNanos / 1000000.0D);
         }
-
-        return new RiverNetwork(regionX, regionZ, gridMinX, gridMinZ, gridWidth, gridDepth,
-                coreMinX, coreMinZ, cellsPerRegion, accumulation, flowDirection, sources, mouths);
+        return network;
     }
 
     private int sampleHeight(int cellX, int cellZ, int[] heights, int gridMinX, int gridMinZ, int gridWidth,
             int gridDepth) {
         int index = index(cellX, cellZ, gridMinX, gridMinZ, gridWidth, gridDepth);
-        if (index < 0) {
-            throw new IllegalStateException("River route exceeded its configured terrain sampling margin");
+        if (index >= 0) {
+            int height = heights[index];
+            if (height == Integer.MIN_VALUE) {
+                long key = cellKey(cellX, cellZ);
+                Integer cached = this.heightCache.get(key);
+                if (cached == null) {
+                    height = this.sampleAbsoluteHeight(cellX, cellZ);
+                    this.heightCache.put(key, height);
+                } else {
+                    height = cached;
+                }
+                heights[index] = height;
+            }
+            return height;
         }
-        int height = heights[index];
-        if (height == Integer.MIN_VALUE) {
-            int worldX = cellX * RiverConfig.COARSE_CELL_SIZE;
-            int worldZ = cellZ * RiverConfig.COARSE_CELL_SIZE;
-            long sampleStarted = Util.nanoTime();
-            height = this.heightSampler.sampleHeight(worldX, worldZ);
-            this.samplingNanos += Util.nanoTime() - sampleStarted;
-            ++this.samplingCount;
-            heights[index] = height;
+
+        long key = cellKey(cellX, cellZ);
+        Integer cached = this.heightCache.get(key);
+        if (cached != null) {
+            return cached;
         }
+        int height = this.sampleAbsoluteHeight(cellX, cellZ);
+        this.heightCache.put(key, height);
+        return height;
+    }
+
+    private int sampleAbsoluteHeight(int cellX, int cellZ) {
+        int worldX = cellX * RiverConfig.COARSE_CELL_SIZE;
+        int worldZ = cellZ * RiverConfig.COARSE_CELL_SIZE;
+        long sampleStarted = Util.nanoTime();
+        int height = this.heightSampler.sampleHeight(worldX, worldZ);
+        this.samplingNanos += Util.nanoTime() - sampleStarted;
+        ++this.samplingCount;
         return height;
     }
 
@@ -251,9 +363,9 @@ public final class RiverRegionGenerator {
             int gridMinZ, int gridWidth, int gridDepth) {
         int radius = RiverConfig.BASIN_WINDOW_RADIUS_CELLS;
         int center = radius * BASIN_WIDTH + radius;
-        java.util.Arrays.fill(this.basinCosts, Integer.MAX_VALUE);
-        java.util.Arrays.fill(this.basinParents, -1);
-        java.util.Arrays.fill(this.basinVisited, false);
+        Arrays.fill(this.basinCosts, Integer.MAX_VALUE);
+        Arrays.fill(this.basinParents, -1);
+        Arrays.fill(this.basinVisited, false);
         for (int z = 0; z < BASIN_WIDTH; ++z) {
             for (int x = 0; x < BASIN_WIDTH; ++x) {
                 this.basinHeights[z * BASIN_WIDTH + x] = this.sampleHeight(centerX + x - radius,
@@ -321,6 +433,52 @@ public final class RiverRegionGenerator {
         return pathLength;
     }
 
+    private static RiverSegment[] buildSegments(int[] accumulation, byte[] flowDirection, int gridMinX,
+            int gridMinZ, int gridWidth) {
+        ArrayList<RiverSegment> segments = new ArrayList<>();
+        for (int index = 0; index < accumulation.length; ++index) {
+            int direction = flowDirection[index];
+            if (accumulation[index] <= 0 || direction < 0) {
+                continue;
+            }
+            int cellX = gridMinX + index % gridWidth;
+            int cellZ = gridMinZ + index / gridWidth;
+            segments.add(new RiverSegment(cellX * RiverConfig.COARSE_CELL_SIZE,
+                    cellZ * RiverConfig.COARSE_CELL_SIZE,
+                    (cellX + ROUTE_X[direction]) * RiverConfig.COARSE_CELL_SIZE,
+                    (cellZ + ROUTE_Z[direction]) * RiverConfig.COARSE_CELL_SIZE,
+                    accumulation[index], (byte)direction));
+        }
+        return segments.toArray(new RiverSegment[0]);
+    }
+
+    private static int countRegion(boolean[] values, int gridMinX, int gridMinZ, int gridWidth,
+            int coreMinX, int coreMinZ, int coreCells) {
+        int result = 0;
+        for (int z = coreMinZ; z < coreMinZ + coreCells; ++z) {
+            for (int x = coreMinX; x < coreMinX + coreCells; ++x) {
+                if (values[index(x, z, gridMinX, gridMinZ, gridWidth, values.length / gridWidth)]) {
+                    ++result;
+                }
+            }
+        }
+        return result;
+    }
+
+    private static int countConfluences(int[] accumulation, int gridMinX, int gridMinZ, int gridWidth,
+            int coreMinX, int coreMinZ, int coreCells) {
+        int result = 0;
+        for (int z = coreMinZ; z < coreMinZ + coreCells; ++z) {
+            for (int x = coreMinX; x < coreMinX + coreCells; ++x) {
+                int cellIndex = index(x, z, gridMinX, gridMinZ, gridWidth, accumulation.length / gridWidth);
+                if (accumulation[cellIndex] >= RiverConfig.SOURCE_DRAINAGE_WEIGHT * 2) {
+                    ++result;
+                }
+            }
+        }
+        return result;
+    }
+
     private static int directionBetween(int dx, int dz) {
         for (int direction = 0; direction < ROUTE_X.length; ++direction) {
             if (ROUTE_X[direction] == dx && ROUTE_Z[direction] == dz) {
@@ -330,13 +488,14 @@ public final class RiverRegionGenerator {
         return -1;
     }
 
-    private static boolean containsRouteCell(int[] routeIndices, int routeLength, int cellIndex) {
-        for (int i = 0; i < routeLength; ++i) {
-            if (routeIndices[i] == cellIndex) {
-                return true;
-            }
-        }
-        return false;
+    private static boolean isInsideCore(int cellX, int cellZ, int coreMinX, int coreMinZ, int coreCells) {
+        return cellX >= coreMinX && cellX < coreMinX + coreCells
+                && cellZ >= coreMinZ && cellZ < coreMinZ + coreCells;
+    }
+
+    private static boolean withinSourceInfluence(int cellX, int cellZ, int sourceX, int sourceZ) {
+        return Math.max(Math.abs(cellX - sourceX), Math.abs(cellZ - sourceZ))
+                <= RiverConfig.MAX_UPSTREAM_SOURCE_DISTANCE_CELLS;
     }
 
     private static int index(int cellX, int cellZ, int gridMinX, int gridMinZ, int gridWidth, int gridDepth) {
@@ -360,6 +519,14 @@ public final class RiverRegionGenerator {
         value *= 0x94d049bb133111ebL;
         value ^= value >>> 31;
         return (int)value;
+    }
+
+    private static long cellKey(int cellX, int cellZ) {
+        return ((long)cellX << 32) ^ (cellZ & 0xffffffffL);
+    }
+
+    private static long regionKey(int regionX, int regionZ) {
+        return ((long)regionX << 32) ^ (regionZ & 0xffffffffL);
     }
 
     public interface TerrainHeightSampler {
