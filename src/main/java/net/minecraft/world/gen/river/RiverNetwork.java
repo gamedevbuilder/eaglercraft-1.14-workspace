@@ -24,6 +24,7 @@ public final class RiverNetwork {
     private final int mouthCount;
     private final int lakeCount;
     private final int unresolvedEndpointCount;
+    private final RiverSegment[] segments;
     private final RiverSpatialIndex spatialIndex;
 
     RiverNetwork(int regionX, int regionZ, int gridMinX, int gridMinZ, int gridWidth, int gridDepth,
@@ -52,6 +53,7 @@ public final class RiverNetwork {
         this.mouthCount = mouthCount;
         this.lakeCount = lakeCount;
         this.unresolvedEndpointCount = unresolvedEndpointCount;
+        this.segments = segments;
         this.spatialIndex = new RiverSpatialIndex(segments, RiverConfig.SPATIAL_INDEX_MARGIN_BLOCKS);
     }
 
@@ -119,6 +121,10 @@ public final class RiverNetwork {
 
     public RiverSegment[] getSegmentsForChunk(int chunkX, int chunkZ) {
         return this.spatialIndex.getSegmentsForChunk(chunkX, chunkZ);
+    }
+
+    RiverSegment[] getSegments() {
+        return this.segments;
     }
 
     public int getCoreMinX() {

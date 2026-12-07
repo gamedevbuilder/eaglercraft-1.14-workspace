@@ -17,7 +17,10 @@ public final class RiverConfig {
     public static final int SPATIAL_INDEX_MARGIN_BLOCKS = 32; // Segment query margin around each chunk.
     public static final int SOURCE_DRAINAGE_WEIGHT = SOURCE_SPACING_CELLS * SOURCE_SPACING_CELLS; // Fixed-point units per source.
     public static final int REGION_CACHE_SIZE = 8; // Maximum retained region networks.
-    public static final int TERRAIN_CACHE_SIZE = 32768; // Bounded out-of-region route sample cache.
+    public static final int TERRAIN_CACHE_SIZE = 32768; // Bounded absolute-coordinate terrain-height LRU.
+    public static final int CENTRELINE_SAMPLE_SPACING_BLOCKS = 16; // Subdivide smoothed route edges.
+    public static final int MEANDER_NOISE_SPACING_CELLS = 4; // Smooth world-aligned lateral noise scale.
+    public static final int MAX_MEANDER_BLOCKS = 8; // Maximum gentle-terrain lateral offset.
     public static final int SEA_LEVEL = 63; // Overworld sea level used for mouth detection.
     public static final int MIN_SOURCE_HEIGHT = SEA_LEVEL + 12; // Minimum headwater elevation.
     public static final int MIN_SOURCE_RELIEF = 8; // Minimum relief across source probes, in blocks.

@@ -14,14 +14,14 @@ public final class RiverSpatialIndex {
         this.marginBlocks = Math.max(0, marginBlocks);
         Map<Long, List<RiverSegment>> mutableBuckets = new HashMap<>();
         for (RiverSegment segment : segments) {
-            int minimumX = Math.min(segment.getStartX(), segment.getEndX());
-            int maximumX = Math.max(segment.getStartX(), segment.getEndX());
-            int minimumZ = Math.min(segment.getStartZ(), segment.getEndZ());
-            int maximumZ = Math.max(segment.getStartZ(), segment.getEndZ());
-            int minimumChunkX = ceilDiv(minimumX - 15 - this.marginBlocks, 16);
-            int maximumChunkX = Math.floorDiv(maximumX + this.marginBlocks, 16);
-            int minimumChunkZ = ceilDiv(minimumZ - 15 - this.marginBlocks, 16);
-            int maximumChunkZ = Math.floorDiv(maximumZ + this.marginBlocks, 16);
+            double minimumX = Math.min(segment.getStartX(), segment.getEndX());
+            double maximumX = Math.max(segment.getStartX(), segment.getEndX());
+            double minimumZ = Math.min(segment.getStartZ(), segment.getEndZ());
+            double maximumZ = Math.max(segment.getStartZ(), segment.getEndZ());
+            int minimumChunkX = ceilDiv((int)Math.floor(minimumX) - 15 - this.marginBlocks, 16);
+            int maximumChunkX = Math.floorDiv((int)Math.ceil(maximumX) + this.marginBlocks, 16);
+            int minimumChunkZ = ceilDiv((int)Math.floor(minimumZ) - 15 - this.marginBlocks, 16);
+            int maximumChunkZ = Math.floorDiv((int)Math.ceil(maximumZ) + this.marginBlocks, 16);
             for (int chunkZ = minimumChunkZ; chunkZ <= maximumChunkZ; ++chunkZ) {
                 for (int chunkX = minimumChunkX; chunkX <= maximumChunkX; ++chunkX) {
                     long key = chunkKey(chunkX, chunkZ);

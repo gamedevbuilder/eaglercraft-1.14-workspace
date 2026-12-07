@@ -47,16 +47,83 @@ public final class RiverDebug {
             }
         }
 
-        LOGGER.info("River {}-adjacent border self-check: regions ({},{}) and ({},{}), {} mismatches",
+        int geometryMismatches = checkSegmentSeam(west, east, horizontal, vertical);
+        mismatches += geometryMismatches;
+        LOGGER.info("River {}-adjacent border self-check: regions ({},{}) and ({},{}), {} data mismatches, {} geometry mismatches",
                 horizontal ? "horizontal" : "vertical",
-                west.getRegionX(), west.getRegionZ(), east.getRegionX(), east.getRegionZ(), mismatches);
+                west.getRegionX(), west.getRegionZ(), east.getRegionX(), east.getRegionZ(),
+                mismatches - geometryMismatches, geometryMismatches);
         return mismatches;
     }
 
+    private static int checkSegmentSeam(RiverNetwork first, RiverNetwork second,
+            boolean horizontal, boolean vertical) {
+        RiverSegment[] firstSegments = first.getSegments();
+        RiverSegment[] secondSegments = second.getSegments();
+        boolean[] matched = new boolean[secondSegments.length];
+        double seamX = (first.getCoreMinX() + first.getCoreCells()) * (double)RiverConfig.COARSE_CELL_SIZE;
+        double seamZ = (first.getCoreMinZ() + first.getCoreCells()) * (double)RiverConfig.COARSE_CELL_SIZE;
+        int mismatches = 0;
+        for (RiverSegment firstSegment : firstSegments) {
+            if (!nearSeam(firstSegment, horizontal, seamX, seamZ)) {
+                continue;
+            }
+            int matchIndex = -1;
+            for (int i = 0; i < secondSegments.length; ++i) {
+                if (!matched[i] && nearSeam(secondSegments[i], horizontal, seamX, seamZ)
+                        && sameSegment(firstSegment, secondSegments[i])) {
+                    matchIndex = i;
+                    break;
+                }
+            }
+            if (matchIndex < 0) {
+                ++mismatches;
+            } else {
+                matched[matchIndex] = true;
+            }
+        }
+        for (int i = 0; i < secondSegments.length; ++i) {
+            if (!matched[i] && nearSeam(secondSegments[i], horizontal, seamX, seamZ)) {
+                ++mismatches;
+            }
+        }
+        return mismatches;
+    }
+
+    private static boolean nearSeam(RiverSegment segment, boolean horizontal, double seamX, double seamZ) {
+        double midpointX = (segment.getStartX() + segment.getEndX()) * 0.5D;
+        double midpointZ = (segment.getStartZ() + segment.getEndZ()) * 0.5D;
+        double midpoint = horizontal ? midpointX : midpointZ;
+        double seam = horizontal ? seamX : seamZ;
+        return Math.abs(midpoint - seam) <= RiverConfig.COARSE_CELL_SIZE;
+    }
+
+    private static boolean sameSegment(RiverSegment first, RiverSegment second) {
+        return close(first.getStartX(), second.getStartX())
+                && close(first.getStartZ(), second.getStartZ())
+                && close(first.getEndX(), second.getEndX())
+                && close(first.getEndZ(), second.getEndZ())
+                && close(first.getTangentX(), second.getTangentX())
+                && close(first.getTangentZ(), second.getTangentZ())
+                && close(first.getAccumulation(), second.getAccumulation())
+                && close(first.getWidth(), second.getWidth())
+                && close(first.getDepth(), second.getDepth())
+                && first.getFlowDirection() == second.getFlowDirection()
+                && first.getCurvatureSign() == second.getCurvatureSign()
+                && first.getStyleId() == second.getStyleId();
+    }
+
+    private static boolean close(double first, double second) {
+        return Math.abs(first - second) <= 0.000001D;
+    }
+
     public static boolean checkSpatialIndex() {
-        RiverSegment crossing = new RiverSegment(0, 0, 32, 0, 64, (byte)4);
-        RiverSegment distant = new RiverSegment(200, 200, 200, 240, 32, (byte)6);
-        RiverSegment nearby = new RiverSegment(80, 80, 80, 112, 16, (byte)6);
+        RiverSegment crossing = new RiverSegment(0.0D, 0.0D, 32.0D, 0.0D,
+                1.0D, 0.0D, 64.0D, 4.0D, 2.0D, (byte)4, (byte)0, (byte)0);
+        RiverSegment distant = new RiverSegment(200.0D, 200.0D, 200.0D, 240.0D,
+                0.0D, 1.0D, 32.0D, 3.0D, 2.0D, (byte)6, (byte)0, (byte)0);
+        RiverSegment nearby = new RiverSegment(80.0D, 80.0D, 80.0D, 112.0D,
+                0.0D, 1.0D, 16.0D, 2.0D, 1.0D, (byte)6, (byte)0, (byte)0);
         RiverSpatialIndex index = new RiverSpatialIndex(
                 new RiverSegment[] {crossing, distant, nearby}, RiverConfig.SPATIAL_INDEX_MARGIN_BLOCKS);
         boolean originMatches = exactly(index.getSegmentsForChunk(0, 0), crossing);

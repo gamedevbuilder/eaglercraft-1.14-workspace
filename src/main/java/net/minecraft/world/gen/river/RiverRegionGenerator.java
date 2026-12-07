@@ -302,7 +302,8 @@ public final class RiverRegionGenerator {
             }
         }
 
-        RiverSegment[] segments = buildSegments(accumulation, flowDirection, gridMinX, gridMinZ, gridWidth);
+        RiverSegment[] segments = buildSegments(this.seed, heights, accumulation, flowDirection,
+                gridMinX, gridMinZ, gridWidth, gridDepth);
         RiverNetwork network = new RiverNetwork(regionX, regionZ, gridMinX, gridMinZ, gridWidth, gridDepth,
                 coreMinX, coreMinZ, cellsPerRegion, accumulation, flowDirection, sources, mouths, lakes,
                 safetyCapped, segments,
@@ -433,8 +434,8 @@ public final class RiverRegionGenerator {
         return pathLength;
     }
 
-    private static RiverSegment[] buildSegments(int[] accumulation, byte[] flowDirection, int gridMinX,
-            int gridMinZ, int gridWidth) {
+    private static RiverSegment[] buildSegments(long seed, int[] heights, int[] accumulation,
+            byte[] flowDirection, int gridMinX, int gridMinZ, int gridWidth, int gridDepth) {
         ArrayList<RiverSegment> segments = new ArrayList<>();
         for (int index = 0; index < accumulation.length; ++index) {
             int direction = flowDirection[index];
@@ -443,13 +444,168 @@ public final class RiverRegionGenerator {
             }
             int cellX = gridMinX + index % gridWidth;
             int cellZ = gridMinZ + index / gridWidth;
-            segments.add(new RiverSegment(cellX * RiverConfig.COARSE_CELL_SIZE,
-                    cellZ * RiverConfig.COARSE_CELL_SIZE,
-                    (cellX + ROUTE_X[direction]) * RiverConfig.COARSE_CELL_SIZE,
-                    (cellZ + ROUTE_Z[direction]) * RiverConfig.COARSE_CELL_SIZE,
-                    accumulation[index], (byte)direction));
+            int nextCellX = cellX + ROUTE_X[direction];
+            int nextCellZ = cellZ + ROUTE_Z[direction];
+            int nextIndex = index(nextCellX, nextCellZ, gridMinX, gridMinZ, gridWidth, gridDepth);
+            if (nextIndex < 0) {
+                continue;
+            }
+
+            int downstreamDirection = flowDirection[nextIndex] >= 0
+                    ? flowDirection[nextIndex] : direction;
+            double startTangentX = ROUTE_X[direction];
+            double startTangentZ = ROUTE_Z[direction];
+            double startTangentLength = Math.sqrt(startTangentX * startTangentX
+                    + startTangentZ * startTangentZ);
+            startTangentX /= startTangentLength;
+            startTangentZ /= startTangentLength;
+            double endTangentX = ROUTE_X[downstreamDirection];
+            double endTangentZ = ROUTE_Z[downstreamDirection];
+            double endTangentLength = Math.sqrt(endTangentX * endTangentX + endTangentZ * endTangentZ);
+            endTangentX /= endTangentLength;
+            endTangentZ /= endTangentLength;
+
+            double edgeLength = Math.sqrt(ROUTE_X[direction] * ROUTE_X[direction]
+                    + ROUTE_Z[direction] * ROUTE_Z[direction]) * RiverConfig.COARSE_CELL_SIZE;
+            int startDrop = localDrop(heights[index], heights[nextIndex]);
+            int endDrop = startDrop;
+            if (flowDirection[nextIndex] >= 0) {
+                int followingX = nextCellX + ROUTE_X[downstreamDirection];
+                int followingZ = nextCellZ + ROUTE_Z[downstreamDirection];
+                int followingIndex = index(followingX, followingZ, gridMinX, gridMinZ, gridWidth, gridDepth);
+                if (followingIndex >= 0) {
+                    endDrop = localDrop(heights[nextIndex], heights[followingIndex]);
+                }
+            }
+
+            double startOffset = smoothNoise(seed, cellX, cellZ) * meanderAmplitude(startDrop);
+            double endOffset = smoothNoise(seed, nextCellX, nextCellZ) * meanderAmplitude(endDrop);
+            double startX = cellX * (double)RiverConfig.COARSE_CELL_SIZE - startTangentZ * startOffset;
+            double startZ = cellZ * (double)RiverConfig.COARSE_CELL_SIZE + startTangentX * startOffset;
+            double endX = nextCellX * (double)RiverConfig.COARSE_CELL_SIZE - endTangentZ * endOffset;
+            double endZ = nextCellZ * (double)RiverConfig.COARSE_CELL_SIZE + endTangentX * endOffset;
+            double handleLength = edgeLength / 3.0D;
+            double control1X = startX + startTangentX * handleLength;
+            double control1Z = startZ + startTangentZ * handleLength;
+            double control2X = endX - endTangentX * handleLength;
+            double control2Z = endZ - endTangentZ * handleLength;
+
+            double startAccumulation = accumulation[index];
+            double endAccumulation = Math.max(startAccumulation, accumulation[nextIndex]);
+            double startContributors = startAccumulation / RiverConfig.SOURCE_DRAINAGE_WEIGHT;
+            double endContributors = endAccumulation / RiverConfig.SOURCE_DRAINAGE_WEIGHT;
+            double startWidth = widthForContributors(startContributors);
+            double endWidth = widthForContributors(endContributors);
+            double startDepth = depthForContributors(startContributors);
+            double endDepth = depthForContributors(endContributors);
+            int steps = Math.max(1,
+                    (int)Math.ceil(edgeLength / RiverConfig.CENTRELINE_SAMPLE_SPACING_BLOCKS));
+            for (int step = 0; step < steps; ++step) {
+                double t0 = step / (double)steps;
+                double t1 = (step + 1) / (double)steps;
+                double mid = (t0 + t1) * 0.5D;
+                double pointX = cubic(startX, control1X, control2X, endX, t0);
+                double pointZ = cubic(startZ, control1Z, control2Z, endZ, t0);
+                double nextX = cubic(startX, control1X, control2X, endX, t1);
+                double nextZ = cubic(startZ, control1Z, control2Z, endZ, t1);
+                double derivativeX = cubicDerivative(startX, control1X, control2X, endX, mid);
+                double derivativeZ = cubicDerivative(startZ, control1Z, control2Z, endZ, mid);
+                double tangentLength = Math.sqrt(derivativeX * derivativeX + derivativeZ * derivativeZ);
+                if (tangentLength > 0.0D) {
+                    derivativeX /= tangentLength;
+                    derivativeZ /= tangentLength;
+                }
+                double secondX = cubicSecondDerivative(startX, control1X, control2X, endX, mid);
+                double secondZ = cubicSecondDerivative(startZ, control1Z, control2Z, endZ, mid);
+                double curvature = derivativeX * secondZ - derivativeZ * secondX;
+                byte curvatureSign = (byte)(curvature > 0.0D ? 1 : curvature < 0.0D ? -1 : 0);
+                double accumulationAtMid = lerp(startAccumulation, endAccumulation, mid);
+                double width = lerp(startWidth, endWidth, mid);
+                double depth = lerp(startDepth, endDepth, mid);
+                segments.add(new RiverSegment(pointX, pointZ, nextX, nextZ,
+                        derivativeX, derivativeZ, accumulationAtMid, width, depth,
+                        (byte)direction, curvatureSign, (byte)0));
+            }
         }
         return segments.toArray(new RiverSegment[0]);
+    }
+
+    private static int localDrop(int firstHeight, int secondHeight) {
+        if (firstHeight == Integer.MIN_VALUE || secondHeight == Integer.MIN_VALUE) {
+            return 0;
+        }
+        return Math.abs(firstHeight - secondHeight);
+    }
+
+    private static double meanderAmplitude(int localDrop) {
+        return Math.max(0.0D, RiverConfig.MAX_MEANDER_BLOCKS - localDrop * 0.5D);
+    }
+
+    private static double smoothNoise(long seed, int cellX, int cellZ) {
+        int spacing = RiverConfig.MEANDER_NOISE_SPACING_CELLS;
+        int x0 = Math.floorDiv(cellX, spacing) * spacing;
+        int z0 = Math.floorDiv(cellZ, spacing) * spacing;
+        double x = smoothStep(Math.floorMod(cellX, spacing) / (double)spacing);
+        double z = smoothStep(Math.floorMod(cellZ, spacing) / (double)spacing);
+        double top = lerp(hashNoise(seed, x0, z0), hashNoise(seed, x0 + spacing, z0), x);
+        double bottom = lerp(hashNoise(seed, x0, z0 + spacing),
+                hashNoise(seed, x0 + spacing, z0 + spacing), x);
+        return lerp(top, bottom, z);
+    }
+
+    private static double hashNoise(long seed, int x, int z) {
+        return (sourceHash(seed, x, z) >>> 1) / 1073741823.5D - 1.0D;
+    }
+
+    private static double smoothStep(double value) {
+        return value * value * (3.0D - 2.0D * value);
+    }
+
+    private static double widthForContributors(double contributors) {
+        if (contributors <= 1.0D) {
+            return 4.0D;
+        }
+        if (contributors <= 2.0D) {
+            return lerp(4.0D, 12.0D, contributors - 1.0D);
+        }
+        if (contributors <= 4.0D) {
+            return lerp(12.0D, 20.0D, (contributors - 2.0D) / 2.0D);
+        }
+        return 20.0D;
+    }
+
+    private static double depthForContributors(double contributors) {
+        if (contributors <= 1.0D) {
+            return 2.0D;
+        }
+        if (contributors <= 2.0D) {
+            return lerp(2.0D, 3.0D, contributors - 1.0D);
+        }
+        if (contributors <= 4.0D) {
+            return lerp(3.0D, 5.0D, (contributors - 2.0D) / 2.0D);
+        }
+        return 5.0D;
+    }
+
+    private static double cubic(double p0, double p1, double p2, double p3, double t) {
+        double inverse = 1.0D - t;
+        return inverse * inverse * inverse * p0 + 3.0D * inverse * inverse * t * p1
+                + 3.0D * inverse * t * t * p2 + t * t * t * p3;
+    }
+
+    private static double cubicDerivative(double p0, double p1, double p2, double p3, double t) {
+        double inverse = 1.0D - t;
+        return 3.0D * inverse * inverse * (p1 - p0) + 6.0D * inverse * t * (p2 - p1)
+                + 3.0D * t * t * (p3 - p2);
+    }
+
+    private static double cubicSecondDerivative(double p0, double p1, double p2, double p3, double t) {
+        return 6.0D * (1.0D - t) * (p2 - 2.0D * p1 + p0)
+                + 6.0D * t * (p3 - 2.0D * p2 + p1);
+    }
+
+    private static double lerp(double start, double end, double amount) {
+        return start + (end - start) * amount;
     }
 
     private static int countRegion(boolean[] values, int gridMinX, int gridMinZ, int gridWidth,

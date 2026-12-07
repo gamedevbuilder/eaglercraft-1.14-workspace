@@ -377,13 +377,41 @@ seed -2039182322, region (-1,-2): sources=1 routes=3 confluences=4 lakes=1 unres
 
 ### Stage 1: smoothed centreline geometry
 
-- Replace coarse edges with deterministic, smoothed centrelines; meander less
-  on steep slopes and more on gentle terrain.
-- Store tangent, continuous width/depth, curvature side, and style placeholder
-  in each segment. Use the Stage 0 width curve and enforce a change of no more
-  than about one block per four blocks of channel length.
-- Recheck horizontal and vertical seams after smoothing, including exact
-  integer accumulation and a small positional tolerance.
+**Implemented:** each coarse flow edge is a cubic Bezier reach with flow-aligned
+endpoint tangents, sampled into 16-block segments. Lateral noise is a smooth
+function of seed and absolute coarse coordinates, with a maximum 8-block
+amplitude that falls to zero on drops of 16 blocks per coarse edge; steep
+mountain reaches therefore remain straighter. The shared node offset and
+downstream tangent are used on both sides of each edge, including confluences.
+
+Each `RiverSegment` now stores double-precision start/end coordinates and
+tangent, interpolated accumulation/width/depth, flow direction, signed
+curvature, and an unassigned style id. Width is continuous and piecewise
+linear in source contributions, with anchors `(1, 4)`, `(2, 12)`, and
+`(4, 20)` blocks; depth uses `(1, 2)`, `(2, 3)`, and `(4, 5)` blocks. Values
+are interpolated along each reach and clamped to 2-20 width and 1-5 depth.
+The maximum possible width slope between these anchors is 16 blocks per
+64-block cardinal reach, meeting the one-block-per-four-block limit. This is
+an intentional broad width proxy: the Stage 0 tests observed only one or two
+source contributions, so the two-source confluence is anchored to the large
+river minimum rather than claiming exact drainage area.
+
+**Verification:** the segment-based seam checker compared sampled segment
+positions/tangents/width/depth/accumulation within 0.000001 blocks and exact
+flow/curvature/style data, as well as the coarse integer data. On three seeds
+and 16 adjacent regions per seed, all **72 horizontal and vertical seams had
+zero data or geometry mismatches**. The spatial-index exact-query check passed
+with sampled floating-point segments. Observed segment width ranges were
+**4-4**, **4-12**, and **4-12** blocks for seeds `123`, `987654321`, and
+`-2039182322`; maximum depths were **2**, **3**, and **3** blocks. Thus the
+large-river minimum appears on two tested seeds, but 20-block reaches were not
+observed. The geometry check built 162, 374, and 928 segment instances across
+the 16-region windows (repeated region overlap is included).
+
+The cold region build measured during the geometry check reached **244.84 ms**
+in this JVM run. The same 32,768-entry terrain LRU remains in place. This
+continues to be a chunk-worker latency risk; pre-warming or bounded region
+preparation remains a prerequisite before Stage 2 carving.
 
 ### Stage 2: carving, banks, and terrain integration
 
