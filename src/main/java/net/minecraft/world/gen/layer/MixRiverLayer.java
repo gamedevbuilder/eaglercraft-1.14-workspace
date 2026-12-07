@@ -6,6 +6,7 @@ import net.minecraft.world.gen.INoiseRandom;
 import net.minecraft.world.gen.area.IArea;
 import net.minecraft.world.gen.layer.traits.IAreaTransformer2;
 import net.minecraft.world.gen.layer.traits.IDimOffset0Transformer;
+import net.minecraft.world.gen.river.RiverConfig;
 
 public enum MixRiverLayer implements IAreaTransformer2, IDimOffset0Transformer {
     INSTANCE;
@@ -20,6 +21,8 @@ public enum MixRiverLayer implements IAreaTransformer2, IDimOffset0Transformer {
         int i = p_215723_2_.getValue(this.func_215721_a(p_215723_4_), this.func_215722_b(p_215723_5_));
         int j = p_215723_3_.getValue(this.func_215721_a(p_215723_4_), this.func_215722_b(p_215723_5_));
         if (LayerUtil.isOcean(i)) {
+            return i;
+        } else if (j == RIVER && RiverConfig.ENABLE_HYDROLOGY) {
             return i;
         } else if (j == RIVER) {
             if (i == SNOWY_TUNDRA) {

@@ -11,7 +11,10 @@ import net.minecraft.world.IWorld;
 import net.minecraft.world.WorldType;
 import net.minecraft.world.biome.Biome;
 import net.minecraft.world.biome.provider.BiomeProvider;
+import net.minecraft.world.chunk.IChunk;
 import net.minecraft.world.gen.feature.Feature;
+import net.minecraft.world.gen.river.RiverConfig;
+import net.minecraft.world.gen.river.RiverRegionGenerator;
 import net.minecraft.world.server.ServerWorld;
 import net.minecraft.world.spawner.CatSpawner;
 import net.minecraft.world.spawner.PatrolSpawner;
@@ -34,12 +37,26 @@ public class OverworldChunkGenerator extends NoiseChunkGenerator<OverworldGenSet
    private final PatrolSpawner patrolSpawner = new PatrolSpawner();
    private final CatSpawner catSpawner = new CatSpawner();
    private final VillageSiege field_225495_n = new VillageSiege();
+   private final RiverRegionGenerator riverRegionGenerator;
 
    public OverworldChunkGenerator(IWorld worldIn, BiomeProvider provider, OverworldGenSettings settingsIn) {
       super(worldIn, provider, 4, 8, 256, settingsIn, true);
       this.randomSeed.skip(2620);
       this.depthNoise = new OctavesNoiseGenerator(this.randomSeed, 16);
       this.field_222577_j = worldIn.getWorldInfo().getGenerator() == WorldType.AMPLIFIED;
+      this.riverRegionGenerator = new RiverRegionGenerator(this.seed,
+            (x, z) -> this.func_222529_a(x, z, Heightmap.Type.WORLD_SURFACE_WG));
+   }
+
+   public void generateSurface(IChunk chunkIn) {
+      super.generateSurface(chunkIn);
+      if (RiverConfig.ENABLE_HYDROLOGY) {
+         int blockX = chunkIn.getPos().getXStart();
+         int blockZ = chunkIn.getPos().getZStart();
+         int regionX = Math.floorDiv(blockX, RiverConfig.REGION_SIZE_BLOCKS);
+         int regionZ = Math.floorDiv(blockZ, RiverConfig.REGION_SIZE_BLOCKS);
+         this.riverRegionGenerator.getRegion(regionX, regionZ);
+      }
    }
 
    public void spawnMobs(WorldGenRegion region) {
