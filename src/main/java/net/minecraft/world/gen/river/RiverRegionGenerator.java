@@ -95,6 +95,8 @@ public final class RiverRegionGenerator {
         int[] heights = new int[size];
         Arrays.fill(heights, Integer.MIN_VALUE);
         int[] accumulation = new int[size];
+        int[] waterLevels = new int[size];
+        Arrays.fill(waterLevels, Integer.MAX_VALUE);
         byte[] flowDirection = new byte[size];
         Arrays.fill(flowDirection, (byte)-1);
         boolean[] sources = new boolean[size];
@@ -273,6 +275,15 @@ public final class RiverRegionGenerator {
                             this.seed, sourceX, sourceZ, cellX, cellZ, routeSteps);
                 }
 
+                int routeWaterLevel = sourceHeight;
+                for (int i = 0; i < routeLength; ++i) {
+                    int routeIndex = routeIndices[i];
+                    if (routeIndex >= 0) {
+                        routeWaterLevel = Math.min(routeWaterLevel, heights[routeIndex]);
+                        waterLevels[routeIndex] = Math.min(waterLevels[routeIndex], routeWaterLevel);
+                    }
+                }
+
                 boolean routeIntersectsCore = false;
                 for (int i = 0; i < routeLength; ++i) {
                     int routeIndex = routeIndices[i];
@@ -302,7 +313,7 @@ public final class RiverRegionGenerator {
             }
         }
 
-        RiverSegment[] segments = buildSegments(this.seed, heights, accumulation, flowDirection,
+        RiverSegment[] segments = buildSegments(this.seed, heights, accumulation, waterLevels, flowDirection,
                 gridMinX, gridMinZ, gridWidth, gridDepth);
         RiverNetwork network = new RiverNetwork(regionX, regionZ, gridMinX, gridMinZ, gridWidth, gridDepth,
                 coreMinX, coreMinZ, cellsPerRegion, accumulation, flowDirection, sources, mouths, lakes,
@@ -434,7 +445,7 @@ public final class RiverRegionGenerator {
         return pathLength;
     }
 
-    private static RiverSegment[] buildSegments(long seed, int[] heights, int[] accumulation,
+    private static RiverSegment[] buildSegments(long seed, int[] heights, int[] accumulation, int[] waterLevels,
             byte[] flowDirection, int gridMinX, int gridMinZ, int gridWidth, int gridDepth) {
         ArrayList<RiverSegment> segments = new ArrayList<>();
         for (int index = 0; index < accumulation.length; ++index) {
@@ -498,6 +509,12 @@ public final class RiverRegionGenerator {
             double endWidth = widthForContributors(endContributors);
             double startDepth = depthForContributors(startContributors);
             double endDepth = depthForContributors(endContributors);
+            int rawStartWaterLevel = waterLevels[index] == Integer.MAX_VALUE
+                    ? heights[index] : waterLevels[index];
+            int rawEndWaterLevel = waterLevels[nextIndex] == Integer.MAX_VALUE
+                    ? heights[nextIndex] : waterLevels[nextIndex];
+            double startWaterLevel = rawStartWaterLevel;
+            double endWaterLevel = Math.min(startWaterLevel, rawEndWaterLevel);
             int steps = Math.max(1,
                     (int)Math.ceil(edgeLength / RiverConfig.CENTRELINE_SAMPLE_SPACING_BLOCKS));
             for (int step = 0; step < steps; ++step) {
@@ -519,11 +536,14 @@ public final class RiverRegionGenerator {
                 double secondZ = cubicSecondDerivative(startZ, control1Z, control2Z, endZ, mid);
                 double curvature = derivativeX * secondZ - derivativeZ * secondX;
                 byte curvatureSign = (byte)(curvature > 0.0D ? 1 : curvature < 0.0D ? -1 : 0);
-                double accumulationAtMid = lerp(startAccumulation, endAccumulation, mid);
-                double width = lerp(startWidth, endWidth, mid);
-                double depth = lerp(startDepth, endDepth, mid);
                 segments.add(new RiverSegment(pointX, pointZ, nextX, nextZ,
-                        derivativeX, derivativeZ, accumulationAtMid, width, depth,
+                        derivativeX, derivativeZ,
+                        lerp(startAccumulation, endAccumulation, t0),
+                        lerp(startAccumulation, endAccumulation, t1),
+                        lerp(startWidth, endWidth, t0), lerp(startWidth, endWidth, t1),
+                        lerp(startDepth, endDepth, t0), lerp(startDepth, endDepth, t1),
+                        lerp(startWaterLevel, endWaterLevel, t0),
+                        lerp(startWaterLevel, endWaterLevel, t1),
                         (byte)direction, curvatureSign, (byte)0));
             }
         }

@@ -7,25 +7,36 @@ public final class RiverSegment {
     private final double endZ;
     private final double tangentX;
     private final double tangentZ;
-    private final double accumulation;
-    private final double width;
-    private final double depth;
+    private final double startAccumulation;
+    private final double endAccumulation;
+    private final double startWidth;
+    private final double endWidth;
+    private final double startDepth;
+    private final double endDepth;
+    private final double startWaterLevel;
+    private final double endWaterLevel;
     private final byte flowDirection;
     private final byte curvatureSign;
     private final byte styleId;
 
     public RiverSegment(double startX, double startZ, double endX, double endZ,
-            double tangentX, double tangentZ, double accumulation, double width, double depth,
-            byte flowDirection, byte curvatureSign, byte styleId) {
+            double tangentX, double tangentZ, double startAccumulation, double endAccumulation,
+            double startWidth, double endWidth, double startDepth, double endDepth,
+            double startWaterLevel, double endWaterLevel, byte flowDirection, byte curvatureSign, byte styleId) {
         this.startX = startX;
         this.startZ = startZ;
         this.endX = endX;
         this.endZ = endZ;
         this.tangentX = tangentX;
         this.tangentZ = tangentZ;
-        this.accumulation = accumulation;
-        this.width = width;
-        this.depth = depth;
+        this.startAccumulation = startAccumulation;
+        this.endAccumulation = endAccumulation;
+        this.startWidth = startWidth;
+        this.endWidth = endWidth;
+        this.startDepth = startDepth;
+        this.endDepth = endDepth;
+        this.startWaterLevel = startWaterLevel;
+        this.endWaterLevel = endWaterLevel;
         this.flowDirection = flowDirection;
         this.curvatureSign = curvatureSign;
         this.styleId = styleId;
@@ -56,15 +67,39 @@ public final class RiverSegment {
     }
 
     public double getAccumulation() {
-        return this.accumulation;
+        return this.getAccumulationAt(0.5D);
+    }
+
+    public double getAccumulationAt(double t) {
+        return lerp(this.startAccumulation, this.endAccumulation, t);
     }
 
     public double getWidth() {
-        return this.width;
+        return this.getWidthAt(0.5D);
+    }
+
+    public double getWidthAt(double t) {
+        return lerp(this.startWidth, this.endWidth, t);
     }
 
     public double getDepth() {
-        return this.depth;
+        return this.getDepthAt(0.5D);
+    }
+
+    public double getDepthAt(double t) {
+        return lerp(this.startDepth, this.endDepth, t);
+    }
+
+    public double getWaterLevelAt(double t) {
+        return lerp(this.startWaterLevel, this.endWaterLevel, t);
+    }
+
+    public double getStartWaterLevel() {
+        return this.startWaterLevel;
+    }
+
+    public double getEndWaterLevel() {
+        return this.endWaterLevel;
     }
 
     public byte getFlowDirection() {
@@ -77,5 +112,9 @@ public final class RiverSegment {
 
     public byte getStyleId() {
         return this.styleId;
+    }
+
+    private static double lerp(double start, double end, double amount) {
+        return start + (end - start) * amount;
     }
 }

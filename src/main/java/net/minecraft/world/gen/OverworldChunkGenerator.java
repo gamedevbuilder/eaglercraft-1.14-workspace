@@ -13,7 +13,9 @@ import net.minecraft.world.biome.Biome;
 import net.minecraft.world.biome.provider.BiomeProvider;
 import net.minecraft.world.chunk.IChunk;
 import net.minecraft.world.gen.feature.Feature;
+import net.minecraft.world.gen.river.RiverCarver;
 import net.minecraft.world.gen.river.RiverConfig;
+import net.minecraft.world.gen.river.RiverNetwork;
 import net.minecraft.world.gen.river.RiverRegionGenerator;
 import net.minecraft.world.server.ServerWorld;
 import net.minecraft.world.spawner.CatSpawner;
@@ -50,6 +52,18 @@ public class OverworldChunkGenerator extends NoiseChunkGenerator<OverworldGenSet
 
    public void generateSurface(IChunk chunkIn) {
       super.generateSurface(chunkIn);
+      if (RiverConfig.ENABLE_HYDROLOGY) {
+         int blockX = chunkIn.getPos().getXStart();
+         int blockZ = chunkIn.getPos().getZStart();
+         int regionX = Math.floorDiv(blockX, RiverConfig.REGION_SIZE_BLOCKS);
+         int regionZ = Math.floorDiv(blockZ, RiverConfig.REGION_SIZE_BLOCKS);
+         RiverNetwork network = this.riverRegionGenerator.getRegion(regionX, regionZ);
+         RiverCarver.carve(chunkIn, network, this.seed);
+      }
+   }
+
+   public void makeBase(IWorld worldIn, IChunk chunkIn) {
+      super.makeBase(worldIn, chunkIn);
       if (RiverConfig.ENABLE_HYDROLOGY) {
          int blockX = chunkIn.getPos().getXStart();
          int blockZ = chunkIn.getPos().getZStart();

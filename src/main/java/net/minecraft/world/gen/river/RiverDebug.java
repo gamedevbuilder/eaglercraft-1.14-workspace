@@ -108,6 +108,12 @@ public final class RiverDebug {
                 && close(first.getAccumulation(), second.getAccumulation())
                 && close(first.getWidth(), second.getWidth())
                 && close(first.getDepth(), second.getDepth())
+                && close(first.getWidthAt(0.0D), second.getWidthAt(0.0D))
+                && close(first.getWidthAt(1.0D), second.getWidthAt(1.0D))
+                && close(first.getDepthAt(0.0D), second.getDepthAt(0.0D))
+                && close(first.getDepthAt(1.0D), second.getDepthAt(1.0D))
+                && close(first.getWaterLevelAt(0.0D), second.getWaterLevelAt(0.0D))
+                && close(first.getWaterLevelAt(1.0D), second.getWaterLevelAt(1.0D))
                 && first.getFlowDirection() == second.getFlowDirection()
                 && first.getCurvatureSign() == second.getCurvatureSign()
                 && first.getStyleId() == second.getStyleId();
@@ -119,11 +125,14 @@ public final class RiverDebug {
 
     public static boolean checkSpatialIndex() {
         RiverSegment crossing = new RiverSegment(0.0D, 0.0D, 32.0D, 0.0D,
-                1.0D, 0.0D, 64.0D, 4.0D, 2.0D, (byte)4, (byte)0, (byte)0);
+                1.0D, 0.0D, 64.0D, 64.0D, 4.0D, 4.0D, 2.0D, 2.0D,
+                64.0D, 64.0D, (byte)4, (byte)0, (byte)0);
         RiverSegment distant = new RiverSegment(200.0D, 200.0D, 200.0D, 240.0D,
-                0.0D, 1.0D, 32.0D, 3.0D, 2.0D, (byte)6, (byte)0, (byte)0);
+                0.0D, 1.0D, 32.0D, 32.0D, 3.0D, 3.0D, 2.0D, 2.0D,
+                32.0D, 32.0D, (byte)6, (byte)0, (byte)0);
         RiverSegment nearby = new RiverSegment(80.0D, 80.0D, 80.0D, 112.0D,
-                0.0D, 1.0D, 16.0D, 2.0D, 1.0D, (byte)6, (byte)0, (byte)0);
+                0.0D, 1.0D, 16.0D, 16.0D, 2.0D, 2.0D, 1.0D, 1.0D,
+                16.0D, 16.0D, (byte)6, (byte)0, (byte)0);
         RiverSpatialIndex index = new RiverSpatialIndex(
                 new RiverSegment[] {crossing, distant, nearby}, RiverConfig.SPATIAL_INDEX_MARGIN_BLOCKS);
         boolean originMatches = exactly(index.getSegmentsForChunk(0, 0), crossing);

@@ -21,6 +21,10 @@ public final class RiverConfig {
     public static final int CENTRELINE_SAMPLE_SPACING_BLOCKS = 16; // Subdivide smoothed route edges.
     public static final int MEANDER_NOISE_SPACING_CELLS = 4; // Smooth world-aligned lateral noise scale.
     public static final int MAX_MEANDER_BLOCKS = 8; // Maximum gentle-terrain lateral offset.
+    public static final int BANK_WIDTH_BASE_BLOCKS = 3; // Bank width before river-size scaling.
+    public static final int FLOODPLAIN_MIN_WIDTH_BLOCKS = 12; // Floodplains only for wider channels.
+    public static final int MAX_CARVE_DEPTH_BLOCKS = 5; // Keep the channel bed above the world floor.
+    public static final int MIN_CARVE_FLOOR_Y = 1; // Never alter bedrock or cut to the void.
     public static final int SEA_LEVEL = 63; // Overworld sea level used for mouth detection.
     public static final int MIN_SOURCE_HEIGHT = SEA_LEVEL + 12; // Minimum headwater elevation.
     public static final int MIN_SOURCE_RELIEF = 8; // Minimum relief across source probes, in blocks.
