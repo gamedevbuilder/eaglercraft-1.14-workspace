@@ -108,6 +108,11 @@ public class WorldInfo {
          } else if (this.generator == WorldType.CUSTOMIZED) {
             this.legacyCustomOptions = nbt.getString("generatorOptions");
          } else if (this.generator.isVersioned()) {
+            /*
+             * Resolve the saved generator version before the dimension creates
+             * its chunk generator. The canonical serialized name stays stable
+             * (default/amplified), while old versions keep their legacy terrain.
+             */
             int i = 0;
             if (nbt.contains("generatorVersion", 99)) {
                i = nbt.getInt("generatorVersion");

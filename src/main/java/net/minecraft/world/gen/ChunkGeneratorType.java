@@ -10,6 +10,7 @@ import java.util.function.Supplier;
 
 public class ChunkGeneratorType<C extends GenerationSettings, T extends ChunkGenerator<C>> implements IChunkGeneratorFactory<C, T> {
     public static final ChunkGeneratorType<OverworldGenSettings, OverworldChunkGenerator> SURFACE = register("surface", OverworldChunkGenerator::new, OverworldGenSettings::new, true);
+    public static final ChunkGeneratorType<OverworldGenSettings, Overworld118ChunkGenerator> SURFACE_118 = register("surface_118", Overworld118ChunkGenerator::new, OverworldGenSettings::new, true);
     public static final ChunkGeneratorType<NetherGenSettings, NetherChunkGenerator> CAVES = register("caves", NetherChunkGenerator::new, NetherGenSettings::new, true);
     public static final ChunkGeneratorType<EndGenerationSettings, EndChunkGenerator> FLOATING_ISLANDS = register("floating_islands", EndChunkGenerator::new, EndGenerationSettings::new, true);
     public static final ChunkGeneratorType<DebugGenerationSettings, DebugChunkGenerator> DEBUG = register("debug", DebugChunkGenerator::new, DebugGenerationSettings::new, false);

@@ -21,6 +21,7 @@ import net.minecraft.world.biome.Biome;
 import net.minecraft.world.biome.Biomes;
 import net.minecraft.world.biome.provider.BiomeProvider;
 import net.minecraft.world.biome.provider.BiomeProviderType;
+import net.minecraft.world.biome.provider.Climate118BiomeProvider;
 import net.minecraft.world.biome.provider.CheckerboardBiomeProvider;
 import net.minecraft.world.biome.provider.CheckerboardBiomeProviderSettings;
 import net.minecraft.world.biome.provider.OverworldBiomeProvider;
@@ -41,6 +42,8 @@ import net.minecraft.world.gen.Heightmap;
 import net.minecraft.world.gen.NetherChunkGenerator;
 import net.minecraft.world.gen.NetherGenSettings;
 import net.minecraft.world.gen.OverworldChunkGenerator;
+import net.minecraft.world.gen.Overworld118ChunkGenerator;
+import net.minecraft.world.gen.v118.Overworld118TerrainSampler;
 import net.minecraft.world.gen.OverworldGenSettings;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
@@ -71,6 +74,15 @@ public class OverworldDimension extends Dimension {
       } else if (worldtype == WorldType.DEBUG_ALL_BLOCK_STATES) {
          SingleBiomeProviderSettings singlebiomeprovidersettings = biomeprovidertype.createSettings().setBiome(Biomes.PLAINS);
          return chunkgeneratortype1.create(this.world, biomeprovidertype.create(singlebiomeprovidersettings), chunkgeneratortype1.createSettings());
+      } else if (worldtype == WorldType.DEFAULT || worldtype == WorldType.AMPLIFIED
+              || worldtype == WorldType.DEFAULT_118 || worldtype == WorldType.AMPLIFIED_118) {
+         OverworldGenSettings settings118 = ChunkGeneratorType.SURFACE_118.createSettings();
+         boolean amplified118 = worldtype == WorldType.AMPLIFIED || worldtype == WorldType.AMPLIFIED_118;
+         Overworld118TerrainSampler terrainSampler118 = new Overworld118TerrainSampler(
+                 this.world.getSeed(), amplified118);
+         Climate118BiomeProvider climateProvider118 = new Climate118BiomeProvider(
+                 this.world.getSeed(), terrainSampler118);
+         return ChunkGeneratorType.SURFACE_118.create(this.world, climateProvider118, settings118);
       } else if (worldtype != WorldType.BUFFET) {
          OverworldGenSettings overworldgensettings = chunkgeneratortype4.createSettings();
          OverworldBiomeProviderSettings overworldbiomeprovidersettings = biomeprovidertype1.createSettings().setWorldInfo(this.world.getWorldInfo()).setGeneratorSettings(overworldgensettings);

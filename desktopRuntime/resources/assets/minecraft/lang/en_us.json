@@ -4791,5 +4791,6 @@
     "shaders.gui.option.SCREEN_SPACE_REFLECTIONS.desc.3": "Higher quality results come at a",
     "shaders.gui.option.SCREEN_SPACE_REFLECTIONS.desc.4": "significant performance cost",
     "gui.shaders": "Shaders",
-    "socials.friends": "Friends"
+    "socials.friends": "Friends",
+    "options.wetShorelineShading": "Wet Shoreline Shading"
 }

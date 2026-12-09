@@ -22,6 +22,7 @@ import net.minecraft.block.AbstractSignBlock;
 import net.minecraft.block.AbstractSkullBlock;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
 import net.minecraft.block.ChestBlock;
 import net.minecraft.block.ComposterBlock;
 import net.minecraft.block.EnderChestBlock;
@@ -1798,18 +1799,28 @@ public class WorldRenderer implements AutoCloseable, IResourceManagerReloadListe
    }
 
    public void notifyBlockUpdate(IBlockReader worldIn, BlockPos pos, BlockState oldState, BlockState newState, int flags) {
-      this.func_215324_a(pos, true);
+      // A water/air transition changes wetness out to Chebyshev distance two.
+      // Water-to-water level updates do not change the mask and deliberately
+      // retain vanilla radius-one invalidation to avoid flowing-water rebuild storms.
+      boolean oldWater = oldState.getBlock() == Blocks.WATER;
+      boolean newWater = newState.getBlock() == Blocks.WATER;
+      this.func_215324_a(pos, true, oldWater != newWater ? 2 : 1);
    }
 
-   private void func_215324_a(BlockPos p_215324_1_, boolean p_215324_2_) {
-      for(int i = p_215324_1_.getZ() - 1; i <= p_215324_1_.getZ() + 1; ++i) {
-         for(int j = p_215324_1_.getX() - 1; j <= p_215324_1_.getX() + 1; ++j) {
-            for(int k = p_215324_1_.getY() - 1; k <= p_215324_1_.getY() + 1; ++k) {
-               this.markForRerender(j >> 4, k >> 4, i >> 4, p_215324_2_);
+   private void func_215324_a(BlockPos pos, boolean update, int radius) {
+      int minX = pos.getX() - radius >> 4;
+      int maxX = pos.getX() + radius >> 4;
+      int minY = pos.getY() - radius >> 4;
+      int maxY = pos.getY() + radius >> 4;
+      int minZ = pos.getZ() - radius >> 4;
+      int maxZ = pos.getZ() + radius >> 4;
+      for (int sectionZ = minZ; sectionZ <= maxZ; ++sectionZ) {
+         for (int sectionX = minX; sectionX <= maxX; ++sectionX) {
+            for (int sectionY = minY; sectionY <= maxY; ++sectionY) {
+               this.markForRerender(sectionX, sectionY, sectionZ, update);
             }
          }
       }
-
    }
 
    public void markBlockRangeForRenderUpdate(int x1, int y1, int z1, int x2, int y2, int z2) {

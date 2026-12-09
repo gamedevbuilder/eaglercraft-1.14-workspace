@@ -104,6 +104,7 @@ public class GameSettings {
    public boolean vsync = true;
    public boolean hideVideoSettingsWarning = EagRuntime.getPlatformType() == EnumPlatformType.DESKTOP;
    public boolean entityShadows = true;
+   public boolean wetShorelineShading = true;
    public boolean forceUnicodeFont;
    public boolean invertMouse;
    public boolean discreteMouseScroll;
@@ -367,6 +368,9 @@ public class GameSettings {
 
                if ("entityShadows".equals(s1)) {
                   AbstractOption.ENTITY_SHADOWS.set(this, s2);
+               }
+               if ("wetShorelineShading".equals(s1)) {
+                  this.wetShorelineShading = "true".equals(s2);
                }
 
                if ("forceUnicodeFont".equals(s1)) {
@@ -738,6 +742,7 @@ if ("maxFps".equals(s1)) {
          printwriter.println("enableVsync:" + AbstractOption.VSYNC.get(this));
          printwriter.println("hideVideoSettingsWarning:" + this.hideVideoSettingsWarning);
          printwriter.println("entityShadows:" + AbstractOption.ENTITY_SHADOWS.get(this));
+         printwriter.println("wetShorelineShading:" + this.wetShorelineShading);
          printwriter.println("forceUnicodeFont:" + AbstractOption.FORCE_UNICODE_FONT.get(this));
          printwriter.println("discrete_mouse_scroll:" + AbstractOption.DISCRETE_MOUSE_SCROLL.get(this));
          printwriter.println("invertYMouse:" + AbstractOption.INVERT_MOUSE.get(this));

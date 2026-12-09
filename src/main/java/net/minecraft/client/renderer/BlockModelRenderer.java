@@ -8,8 +8,10 @@ import me.jellysquid.mods.sodium.client.model.light.cache.ArrayLightDataCache;
 import me.jellysquid.mods.sodium.client.model.quad.properties.ModelQuadFlags;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.color.BlockColors;
+import net.minecraft.client.renderer.chunk.ChunkRenderCache;
 import net.minecraft.client.renderer.model.BakedQuad;
 import net.minecraft.client.renderer.model.IBakedModel;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
@@ -22,6 +24,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.util.math.Vec3i;
 import net.minecraft.world.IEnviromentBlockReader;
+import net.minecraft.world.gen.v118.RiverConfig118;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
 
@@ -162,9 +165,25 @@ public class BlockModelRenderer {
                 ctx.colorMultR[3] = ctx.colorMultG[3] = ctx.colorMultB[3] = p_217630_8_.vertexColorMultiplier[3];
             }
 
+            applyWetShoreShading(p_217630_1_, p_217630_2_, p_217630_3_, bakedquad.getFace(), ctx);
             p_217630_4_.addQuadOptimized(bakedquad.getVertexData(), d0, d1, d2, p_217630_8_.vertexBrightness, ctx.colorMultR, ctx.colorMultG, ctx.colorMultB);
         }
 
+    }
+
+    /** Multiplies the already-tinted/AO-shaded vertex colour; disabled means no writes. */
+    private static void applyWetShoreShading(IEnviromentBlockReader reader, BlockState state,
+                                             BlockPos pos, Direction face, RenderContext context) {
+        if (!Minecraft.getInstance().gameSettings.wetShorelineShading
+                || !RiverConfig118.isWetEligible(state.getBlock())
+                || !(reader instanceof ChunkRenderCache)) return;
+        float multiplier = ((ChunkRenderCache)reader).getWetShoreMultiplier(pos);
+        if (multiplier >= 0.999F) return;
+        for (int i = 0; i < 4; ++i) {
+            context.colorMultR[i] *= multiplier;
+            context.colorMultG[i] *= multiplier;
+            context.colorMultB[i] *= multiplier;
+        }
     }
 
     private void fillQuadBounds(IEnviromentBlockReader p_217633_1_, BlockState p_217633_2_, BlockPos p_217633_3_, int[] p_217633_4_, Direction p_217633_5_, float[] p_217633_6_, BitSet p_217633_7_) {
@@ -278,6 +297,7 @@ public class BlockModelRenderer {
                 ctx.colorMultB[0] = ctx.colorMultB[1] = ctx.colorMultB[2] = ctx.colorMultB[3] = 1.0F;
             }
 
+            applyWetShoreShading(p_217636_1_, p_217636_2_, p_217636_3_, bakedquad.getFace(), ctx);
             p_217636_6_.addQuadOptimized(bakedquad.getVertexData(), d0, d1, d2, ctx.vertexBrightness, ctx.colorMultR, ctx.colorMultG, ctx.colorMultB);
         }
 

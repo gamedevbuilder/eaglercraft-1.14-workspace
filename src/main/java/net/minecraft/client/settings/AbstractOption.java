@@ -346,6 +346,15 @@ public abstract class AbstractOption {
     }, (p_216588_0_, p_216588_1_) -> {
         p_216588_0_.entityShadows = p_216588_1_;
     });
+    public static final BooleanOption WET_SHORELINE_SHADING = new BooleanOption("options.wetShorelineShading", (settings) -> {
+        return settings.wetShorelineShading;
+    }, (settings, enabled) -> {
+        settings.wetShorelineShading = enabled;
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft != null && minecraft.worldRenderer != null) {
+            minecraft.worldRenderer.loadRenderers();
+        }
+    });
     public static final BooleanOption FORCE_UNICODE_FONT = new BooleanOption("options.forceUnicodeFont", (p_216657_0_) -> {
         return p_216657_0_.forceUnicodeFont;
     }, (p_216631_0_, p_216631_1_) -> {
